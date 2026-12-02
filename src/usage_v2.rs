@@ -141,9 +141,23 @@ pub enum RecordUsageApiRequestV2 {
         #[serde(flatten)]
         provider_attribution: ProviderAttribution,
     },
+    /// Typed decisions through the System One protocol, billed by input and output tokens.
+    Decisions {
+        model: String,
+        input_tokens: i32,
+        output_tokens: i32,
+        /// Why the inference ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<StopReason>,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
 }
 
-/// Kind of inference, as stored by the producer. Typed decisions are not reported.
+/// Kind of inference, as stored by the producer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InferenceType {
@@ -156,6 +170,7 @@ pub enum InferenceType {
     Score,
     Embedding,
     PrivacyClassify,
+    Decisions,
 }
 
 /// Separately priced cache writes.
@@ -221,6 +236,7 @@ impl RecordUsageApiRequestV2 {
             Self::Score { .. } => kind == T::Score,
             Self::PrivacyClassify { .. } => kind == T::PrivacyClassify,
             Self::AudioTranscription { .. } => kind == T::AudioTranscription,
+            Self::Decisions { .. } => kind == T::Decisions,
         }
     }
 }

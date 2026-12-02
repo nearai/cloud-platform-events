@@ -13,6 +13,7 @@ const RERANK: &str = include_str!("fixtures/usage_v2_rerank.json");
 const SCORE: &str = include_str!("fixtures/usage_v2_score.json");
 const PRIVACY_CLASSIFY: &str = include_str!("fixtures/usage_v2_privacy_classify.json");
 const AUDIO: &str = include_str!("fixtures/usage_v2_audio_transcription.json");
+const DECISIONS: &str = include_str!("fixtures/usage_v2_decisions.json");
 const V1_CHAT: &str = include_str!("fixtures/usage_v1_chat_completion.json");
 
 const USAGE_FIXTURES: &[(&str, &str)] = &[
@@ -24,6 +25,7 @@ const USAGE_FIXTURES: &[(&str, &str)] = &[
     ("score", SCORE),
     ("privacy_classify", PRIVACY_CLASSIFY),
     ("audio_transcription", AUDIO),
+    ("decisions", DECISIONS),
 ];
 
 const EMITTED_AT: &str = "2026-12-01T12:00:00Z";
@@ -263,6 +265,7 @@ fn inference_type_is_required_and_matches_the_stored_strings() {
         (InferenceType::Score, "score"),
         (InferenceType::Embedding, "embedding"),
         (InferenceType::PrivacyClassify, "privacy_classify"),
+        (InferenceType::Decisions, "decisions"),
     ] {
         assert_eq!(serde_json::to_value(kind).unwrap(), json!(text));
         assert_eq!(
@@ -496,14 +499,6 @@ fn removed_fields_are_not_carried() {
     assert_eq!(out, serde_json::from_str::<Value>(CHAT_FULL).unwrap());
 }
 
-#[test]
-fn decisions_is_not_a_version_two_inference_type() {
-    let mut usage: Value = serde_json::from_str(CHAT).unwrap();
-    usage["inference_type"] = json!("decisions");
-    let err = parse_message(&message(usage)).unwrap_err();
-    assert_eq!(err.class(), FailureClass::Unknown);
-}
-
 /// The payload `type` and the `inference_type` must agree; a mismatch is refused and the
 /// error does not echo the message.
 #[test]
@@ -519,6 +514,7 @@ fn inference_type_must_fit_the_payload_type() {
         ("score", &["score"]),
         ("privacy_classify", &["privacy_classify"]),
         ("audio_transcription", &["audio_transcription"]),
+        ("decisions", &["decisions"]),
     ];
     let all = [
         "chat_completion",
@@ -530,6 +526,7 @@ fn inference_type_must_fit_the_payload_type() {
         "score",
         "embedding",
         "privacy_classify",
+        "decisions",
     ];
     for (_, body) in USAGE_FIXTURES {
         let base: Value = serde_json::from_str(body).unwrap();

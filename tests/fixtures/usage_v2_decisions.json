@@ -1,0 +1,14 @@
+{
+  "organization_id": "7d1c3b8e-2f4a-4e5b-9a61-0c2d8e4f1a01", "workspace_id": "3a9e6f10-5b7c-4d2e-8f13-9b0a1c2d3e02", "api_key_id": "c4b2a0f9-8e7d-4c6b-a5f4-1e2d3c4b5a03",
+  "inference_id": "a5a3d0b4-17c8-44ff-8a0a-f28b3c4d5e0b",
+  "model_id": "a0000007-1b2c-4d3e-8f4a-5b6c7d8e9f07",
+  "inference_type": "decisions",
+  "type": "decisions",
+  "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  "input_tokens": 120,
+  "output_tokens": 30,
+  "stop_reason": "completed",
+  "id": "decision-test-001",
+  "served_provider_tier": "near",
+  "served_provider_type": "vllm"
+}
