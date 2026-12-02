@@ -2,7 +2,7 @@
 
 This crate is the single owner of the usage message schema: the envelope, the message types, their
 versions, and the payload that producers send and the consumer reads. Its consumers are
-inference-proxy (producer) and cloud-platform (worker). Nothing else defines or hand-writes the JSON.
+the producers (inference-proxy and cloud-api) and cloud-platform (worker). Nothing else defines or hand-writes the JSON.
 
 This document is the rule set for the crate. The ownership table is the source of truth; when a rule
 and the table disagree, the table wins and the rule is wrong.
@@ -14,7 +14,7 @@ rule that binds this crate is stated there or here.
 
 | Owner | Owns | Interface others use | Never does |
 |---|---|---|---|
-| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport` and the other payload types | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json` (`uuid` for tests only) |
+| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json` (`uuid` for tests only) |
 | cloud-api, the request type (`crates/api/src/routes/usage.rs`) | Its own HTTP request type and the HTTP body builder | The same JSON value (field names, types and values), checked by a contract test | Changing the payload here without the contract test |
 
 The crate has no other owner. A second type with the same meaning elsewhere is a finding.
@@ -24,18 +24,25 @@ The crate has no other owner. A second type with the same meaning elsewhere is a
 Wire shape, for every message:
 
 ```json
-{"type": "usage", "v": 1, "producer": "openrouter-gateway", "emitted_at": "<RFC 3339>", "usage": {}}
+{"type": "usage", "v": 2, "producer": "cloud-api", "emitted_at": "<RFC 3339>", "usage": {}}
 ```
 
 - `type` discriminates the kind of event. Each type is versioned independently by `v`.
-- `producer` is a closed enum (`openrouter-gateway`, `fixtures-staging`). A value outside the enum
+- `producer` is a closed enum (`openrouter-gateway`, `fixtures-staging`, `cloud-api`). A value outside the enum
   deserialises to `Other`. It is not rejected. It is informational only; it is not authenticated.
 - `emitted_at` is the producer's clock, in RFC 3339.
 - `usage` is the payload for the type. In phase 1 it is the body of cloud-api's
-  `POST /v1/internal/usage`.
+  `POST /v1/internal/usage`. In version 2 it is that body plus a required `inference_id` (the
+  producer's lowercase UUID for the usage record, the consumer's dedupe key), a required `model_id` and `inference_type`, an optional `id`, and, on chat
+  completions, optional cache-write, provider and requested tiers, stop-reason and latency fields.
+  A stop reason the producer cannot map is the fixed value `other`; no upstream text is carried.
+  Optional chat `signatures` are identifiers and hashes only. The reader drops invalid entries and
+  counts them (`signatures_dropped`) without refusing the usage; the producer drops an entry it cannot
+  validate before encoding, since encoding refuses an invalid list.
 
 The reader reports, and does not fail on, a message whose `type` it does not handle
-(`ParsedMessage::UnknownType`) or whose `v` it does not support (`ParsedMessage::UnknownVersion`).
+(`ParsedMessage::UnknownType`) or whose `v` it does not support (`ParsedMessage::UnknownVersion`). Versions 1 and 2 are read: `ParsedMessage::Usage` is version 1
+and `ParsedMessage::UsageV2` is version 2.
 Those are for the consumer to refuse without deleting the message. A message that is not JSON, not
 an object, or missing a required field is an `EnvelopeError`. Error values carry a category and a
 position, never the input text.
@@ -89,9 +96,9 @@ position, never the input text.
 
 | Level | What it proves | Where |
 |---|---|---|
-| Round trip | Each payload serialises to the wire shape and reads back equal | `tests/roundtrip.rs` |
-| Tolerant reader | Unknown fields are ignored; unknown `type` and `v` are reported, not errors; unknown producers map to `Other`; missing required fields and non-JSON are rejected | `tests/roundtrip.rs` |
-| Contract with cloud-api | The payload's serialised body has the same shape as cloud-api's `/v1/internal/usage` body | `tests/roundtrip.rs` (`body_matches_cloud_api_shape`), fixtures in `tests/fixtures/` |
+| Round trip | Each payload serialises to the wire shape and reads back equal | `tests/roundtrip.rs` (version 1), `tests/roundtrip_v2.rs` (version 2) |
+| Tolerant reader | Unknown fields are ignored; unknown `type` and `v` are reported, not errors; unknown producers map to `Other`; missing required fields and non-JSON are rejected | `tests/roundtrip.rs`, `tests/roundtrip_v2.rs` |
+| Contract with cloud-api | The payload's serialised body has the same shape as cloud-api's `/v1/internal/usage` body | `tests/roundtrip.rs` and `tests/roundtrip_v2.rs` (`body_matches_cloud_api_shape`), fixtures in `tests/fixtures/` |
 
 The gates before a commit are `cargo test` and `cargo clippy --all-targets -- -D warnings`. The change
 states their result.

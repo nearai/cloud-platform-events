@@ -1,0 +1,41 @@
+{
+  "organization_id": "7d1c3b8e-2f4a-4e5b-9a61-0c2d8e4f1a01", "workspace_id": "3a9e6f10-5b7c-4d2e-8f13-9b0a1c2d3e02", "api_key_id": "c4b2a0f9-8e7d-4c6b-a5f4-1e2d3c4b5a03",
+  "inference_id": "1c7a4d2b-8e3f-4b69-8d52-6f9e3a2b7c02",
+  "model_id": "a0000002-1b2c-4d3e-8f4a-5b6c7d8e9f02",
+  "inference_type": "chat_completion_stream",
+  "type": "chat_completion",
+  "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  "input_tokens": 100,
+  "output_tokens": 50,
+  "cache_read_tokens": 40,
+  "cache_write": {"tokens": 20, "cost_per_token_nano": 3750},
+  "profiled_cache_write_tokens": 15,
+  "requested_service_tier": "priority",
+  "provider_service_tier": "unknown",
+  "stop_reason": "other",
+  "ttft_ms": 420,
+  "avg_itl_ms": 12.5,
+  "id": "chatcmpl-test-002",
+  "discount_to_user": 0.2,
+  "served_provider_tier": "near",
+  "served_provider_type": "vllm",
+  "served_via_fallback": true,
+  "signatures": [
+    {
+      "chat_id": "chatcmpl-test-002",
+      "signing_algo": "ecdsa",
+      "signing_address": "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "signature": "0xc4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+      "signature_kind": "gateway"
+    },
+    {
+      "chat_id": "chatcmpl-test-002",
+      "signing_algo": "ed25519",
+      "signing_address": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "signature": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      "signature_kind": "provider_tee"
+    }
+  ]
+}

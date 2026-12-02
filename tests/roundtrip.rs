@@ -1,6 +1,6 @@
 use cloud_platform_events::{
     parse_message, EncodeError, EnvelopeError, FailureClass, InternalUsageReport, ParsedMessage,
-    Producer, UsageEnvelope, CURRENT_USAGE_VERSION, MAX_ENVELOPE_BYTES,
+    Producer, UsageEnvelope, MAX_ENVELOPE_BYTES, PREVIOUS_USAGE_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -31,7 +31,7 @@ fn report(body: &str) -> InternalUsageReport {
 
 fn envelope(usage: InternalUsageReport) -> UsageEnvelope {
     UsageEnvelope {
-        v: CURRENT_USAGE_VERSION,
+        v: PREVIOUS_USAGE_VERSION,
         producer: Producer::OpenrouterGateway,
         emitted_at: EMITTED_AT.parse().unwrap(),
         usage,
@@ -206,7 +206,7 @@ fn unknown_version_reported() {
 
 #[test]
 fn any_other_integer_version_is_unknown_version() {
-    for v in [json!(0), json!(2), json!(70000), json!(u64::MAX), json!(-1)] {
+    for v in [json!(0), json!(3), json!(70000), json!(u64::MAX), json!(-1)] {
         let msg = json!({"type": "usage", "v": v, "producer": "openrouter-gateway",
                          "emitted_at": EMITTED_AT, "usage": {}});
         match parse_message(msg.to_string().as_bytes()) {
@@ -587,7 +587,7 @@ fn unknown_type_and_version_are_unknown_messages() {
         parse_message(typed.as_bytes()).unwrap(),
         ParsedMessage::UnknownType(_)
     ));
-    let versioned = json!({"type": "usage", "v": 2}).to_string();
+    let versioned = json!({"type": "usage", "v": 3}).to_string();
     assert!(matches!(
         parse_message(versioned.as_bytes()).unwrap(),
         ParsedMessage::UnknownVersion { .. }
@@ -600,12 +600,12 @@ fn unknown_type_and_version_are_unknown_messages() {
 }
 
 #[test]
-fn version_two_is_not_read_as_version_one() {
-    let msg = json!({"type": "usage", "v": 2, "producer": "openrouter-gateway",
+fn version_three_has_no_reader() {
+    let msg = json!({"type": "usage", "v": 3, "producer": "openrouter-gateway",
                      "emitted_at": EMITTED_AT, "usage": {}});
     assert!(matches!(
         parse_message(msg.to_string().as_bytes()).unwrap(),
-        ParsedMessage::UnknownVersion { v: 2, .. }
+        ParsedMessage::UnknownVersion { v: 3, .. }
     ));
 }
 

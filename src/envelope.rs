@@ -1,6 +1,10 @@
 //! Versioned envelope around a usage payload, and the tolerant reader.
 //!
-//! Wire shape: `{"type":"usage","v":1,"producer":"...","emitted_at":"<RFC 3339>","usage":{...}}`.
+//! Wire shape: `{"type":"usage","v":<1|2>,"producer":"...","emitted_at":"<RFC 3339>","usage":{...}}`.
+//!
+//! The reader checks shape, not ranges: required fields, UUID text for the identifiers, and
+//! that the inference type fits the payload type. Numeric range checks (token counts,
+//! durations, latencies, prices) belong to the consumer.
 
 use std::fmt;
 
@@ -9,9 +13,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::usage::InternalUsageReport;
+use crate::usage_v2::InternalUsageReportV2;
 
 /// Version of the `usage` message type produced by this crate.
-pub const CURRENT_USAGE_VERSION: u16 = 1;
+pub const CURRENT_USAGE_VERSION: u16 = 2;
+
+/// The previous version of the `usage` message type. It is still read, by its own reader.
+pub const PREVIOUS_USAGE_VERSION: u16 = 1;
 
 /// Largest message the producer may send: the SQS message body limit, in bytes.
 pub const MAX_ENVELOPE_BYTES: usize = 262_144;
@@ -26,11 +34,12 @@ const USAGE_TYPE: &str = "usage";
 pub enum Producer {
     OpenrouterGateway,
     FixturesStaging,
+    CloudApi,
     #[serde(other)]
     Other,
 }
 
-/// A usage event: envelope metadata plus the cloud-api usage body.
+/// A version 1 usage event: envelope metadata plus the cloud-api usage body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageEnvelope {
     pub v: u16,
@@ -39,17 +48,30 @@ pub struct UsageEnvelope {
     pub usage: InternalUsageReport,
 }
 
+/// A version 2 usage event: envelope metadata plus the version 2 usage body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsageEnvelopeV2 {
+    pub v: u16,
+    pub producer: Producer,
+    pub emitted_at: Timestamp,
+    pub usage: InternalUsageReportV2,
+    /// Number of `signatures` entries the reader dropped as invalid (or 1 for a value that
+    /// was not a list). The usage itself is kept. Always 0 on a message built for encoding.
+    pub signatures_dropped: usize,
+}
+
 /// Result of reading one message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParsedMessage {
+    /// A version 1 usage message.
     Usage(UsageEnvelope),
+    /// A version 2 usage message.
+    UsageV2(UsageEnvelopeV2),
     /// The `type` is not handled by this crate.
     UnknownType(String),
     /// The `type` is handled, but the `v` has no reader in this crate. `v` is any JSON
-    /// integer other than the current version (it may exceed `u16`).
-    UnknownVersion {
-        v: i128,
-    },
+    /// integer other than a version with a reader (it may exceed `u16`).
+    UnknownVersion { v: i128 },
 }
 
 /// Whether a parse failure is a message this reader does not know, or a malformed one.
@@ -84,6 +106,8 @@ pub enum EnvelopeError {
 pub enum EncodeError {
     /// The envelope could not be serialized.
     Serialize,
+    /// A field failed the checks the reader applies. Carries the field name only.
+    InvalidField(&'static str),
     /// The encoded message is longer than [`MAX_ENVELOPE_BYTES`]. Carries its length in bytes.
     EnvelopeTooLarge(usize),
 }
@@ -164,6 +188,7 @@ impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EncodeError::Serialize => write!(f, "envelope could not be serialized"),
+            EncodeError::InvalidField(field) => write!(f, "invalid field `{field}`"),
             EncodeError::EnvelopeTooLarge(len) => write!(
                 f,
                 "envelope is {len} bytes, over the {MAX_ENVELOPE_BYTES}-byte limit"
@@ -179,34 +204,66 @@ fn has_wire_year(timestamp: Timestamp) -> bool {
     timestamp.to_zoned(jiff::tz::TimeZone::UTC).year() >= 0
 }
 
+fn encode<T: Serialize>(
+    v: u16,
+    producer: Producer,
+    emitted_at: Timestamp,
+    usage: &T,
+) -> Result<String, EncodeError> {
+    #[derive(Serialize)]
+    struct Wire<'a, T> {
+        #[serde(rename = "type")]
+        ty: &'static str,
+        v: u16,
+        producer: Producer,
+        emitted_at: String,
+        usage: &'a T,
+    }
+    if !has_wire_year(emitted_at) {
+        return Err(EncodeError::Serialize);
+    }
+    let json = serde_json::to_string(&Wire {
+        ty: USAGE_TYPE,
+        v,
+        producer,
+        emitted_at: emitted_at.to_string(),
+        usage,
+    })
+    .map_err(|_| EncodeError::Serialize)?;
+    if json.len() > MAX_ENVELOPE_BYTES {
+        return Err(EncodeError::EnvelopeTooLarge(json.len()));
+    }
+    Ok(json)
+}
+
 impl UsageEnvelope {
     /// Serialize to the wire format, with `"type":"usage"`. Fails if the result is longer
     /// than [`MAX_ENVELOPE_BYTES`].
     pub fn try_to_json(&self) -> Result<String, EncodeError> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            #[serde(rename = "type")]
-            ty: &'static str,
-            v: u16,
-            producer: Producer,
-            emitted_at: String,
-            usage: &'a InternalUsageReport,
+        encode(self.v, self.producer, self.emitted_at, &self.usage)
+    }
+}
+
+impl UsageEnvelopeV2 {
+    /// Serialize to the wire format, with `"type":"usage"` and the current version (the
+    /// `v` field is not written). Fails with [`EncodeError::InvalidField`] if `inference_id`
+    /// or `model_id` is not lowercase UUID text or the inference type does not fit the
+    /// payload type, and if the result is longer than [`MAX_ENVELOPE_BYTES`].
+    pub fn try_to_json(&self) -> Result<String, EncodeError> {
+        let usage = &self.usage;
+        if !is_lowercase_uuid(&usage.inference_id) {
+            return Err(EncodeError::InvalidField("inference_id"));
         }
-        if !has_wire_year(self.emitted_at) {
-            return Err(EncodeError::Serialize);
+        if !is_lowercase_uuid(&usage.model_id) {
+            return Err(EncodeError::InvalidField("model_id"));
         }
-        let json = serde_json::to_string(&Wire {
-            ty: USAGE_TYPE,
-            v: self.v,
-            producer: self.producer,
-            emitted_at: self.emitted_at.to_string(),
-            usage: &self.usage,
-        })
-        .map_err(|_| EncodeError::Serialize)?;
-        if json.len() > MAX_ENVELOPE_BYTES {
-            return Err(EncodeError::EnvelopeTooLarge(json.len()));
+        if !usage.usage.accepts(usage.inference_type) {
+            return Err(EncodeError::InvalidField("inference_type"));
         }
-        Ok(json)
+        if !usage.signatures_are_well_formed() {
+            return Err(EncodeError::InvalidField("signatures"));
+        }
+        encode(CURRENT_USAGE_VERSION, self.producer, self.emitted_at, usage)
     }
 }
 
@@ -231,18 +288,19 @@ pub fn parse_message(bytes: &[u8]) -> Result<ParsedMessage, EnvelopeError> {
         (None, Some(i)) => i128::from(i),
         (None, None) => return Err(EnvelopeError::InvalidField("v")),
     };
-    // The one place that decides which versions are read (spec C3/C4). Only the current
-    // version has a reader; a previous version gets its own arm when it is added.
-    if v == i128::from(CURRENT_USAGE_VERSION) {
-        read_current(obj, CURRENT_USAGE_VERSION)
+    // The one place that decides which versions are read (spec C3/C4): the current version
+    // and the previous one, each with its own arm.
+    if v == i128::from(PREVIOUS_USAGE_VERSION) {
+        read_v1(obj)
+    } else if v == i128::from(CURRENT_USAGE_VERSION) {
+        read_v2(obj)
     } else {
         Ok(ParsedMessage::UnknownVersion { v })
     }
 }
 
-/// Reader for [`CURRENT_USAGE_VERSION`]. Each field is read on its own so that a missing
-/// field is reported by name, and a wrong-typed one without its value.
-fn read_current(obj: &Map<String, Value>, v: u16) -> Result<ParsedMessage, EnvelopeError> {
+/// Envelope fields shared by every version.
+fn read_header(obj: &Map<String, Value>) -> Result<(Producer, Timestamp), EnvelopeError> {
     let field = |name: &'static str| obj.get(name).ok_or(EnvelopeError::MissingField(name));
     let producer = Producer::deserialize(field("producer")?)
         .map_err(|_| EnvelopeError::InvalidField("producer"))?;
@@ -254,11 +312,69 @@ fn read_current(obj: &Map<String, Value>, v: u16) -> Result<ParsedMessage, Envel
     if !has_wire_year(emitted_at) {
         return Err(EnvelopeError::InvalidField("emitted_at"));
     }
-    let usage = InternalUsageReport::deserialize(field("usage")?)?;
+    Ok((producer, emitted_at))
+}
+
+/// Reader for version 1. Each field is read on its own so that a missing field is
+/// reported by name, and a wrong-typed one without its value.
+fn read_v1(obj: &Map<String, Value>) -> Result<ParsedMessage, EnvelopeError> {
+    let (producer, emitted_at) = read_header(obj)?;
+    let usage = InternalUsageReport::deserialize(
+        obj.get("usage")
+            .ok_or(EnvelopeError::MissingField("usage"))?,
+    )?;
     Ok(ParsedMessage::Usage(UsageEnvelope {
-        v,
+        v: PREVIOUS_USAGE_VERSION,
         producer,
         emitted_at,
         usage,
     }))
+}
+
+/// Reader for version 2 ([`CURRENT_USAGE_VERSION`]). A missing or malformed `inference_id` or `model_id`, and an `inference_type` that
+/// does not fit the payload `type`, are reported by name.
+fn read_v2(obj: &Map<String, Value>) -> Result<ParsedMessage, EnvelopeError> {
+    let (producer, emitted_at) = read_header(obj)?;
+    let raw = obj
+        .get("usage")
+        .ok_or(EnvelopeError::MissingField("usage"))?;
+    let fields = raw.as_object();
+    for name in ["inference_id", "model_id"] {
+        let value = fields
+            .and_then(|u| u.get(name))
+            .ok_or(EnvelopeError::MissingField(name))?;
+        if !value.as_str().is_some_and(is_lowercase_uuid) {
+            return Err(EnvelopeError::InvalidField(name));
+        }
+    }
+    // Signatures are ancillary: an invalid entry is dropped and counted, never a reason to
+    // refuse the usage.
+    let mut body = raw.as_object().cloned().unwrap_or_default();
+    let raw_signatures = body.remove("signatures");
+    let mut usage = InternalUsageReportV2::deserialize(Value::Object(body))?;
+    let mut signatures_dropped = 0;
+    if let Some(raw_signatures) = raw_signatures.filter(|v| !v.is_null()) {
+        let (kept, dropped) = InternalUsageReportV2::filter_signatures(&raw_signatures);
+        usage.signatures = kept;
+        signatures_dropped = dropped;
+    }
+    if !usage.usage.accepts(usage.inference_type) {
+        return Err(EnvelopeError::InvalidField("inference_type"));
+    }
+    Ok(ParsedMessage::UsageV2(UsageEnvelopeV2 {
+        v: CURRENT_USAGE_VERSION,
+        producer,
+        emitted_at,
+        usage,
+        signatures_dropped,
+    }))
+}
+
+/// Lowercase hyphenated UUID text: `8-4-4-4-12` lowercase hex digits.
+fn is_lowercase_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
 }
