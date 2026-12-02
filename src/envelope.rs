@@ -257,6 +257,9 @@ impl UsageEnvelopeV2 {
         if !usage.usage.accepts(usage.inference_type) {
             return Err(EncodeError::InvalidField("inference_type"));
         }
+        if !usage.signatures_are_well_formed() {
+            return Err(EncodeError::InvalidField("signatures"));
+        }
         encode(CURRENT_USAGE_VERSION, self.producer, self.emitted_at, usage)
     }
 }
@@ -344,6 +347,9 @@ fn read_v2(obj: &Map<String, Value>) -> Result<ParsedMessage, EnvelopeError> {
     let usage = InternalUsageReportV2::deserialize(raw)?;
     if !usage.usage.accepts(usage.inference_type) {
         return Err(EnvelopeError::InvalidField("inference_type"));
+    }
+    if !usage.signatures_are_well_formed() {
+        return Err(EnvelopeError::InvalidField("signatures"));
     }
     Ok(ParsedMessage::UsageV2(UsageEnvelopeV2 {
         v: CURRENT_USAGE_VERSION,

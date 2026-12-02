@@ -133,7 +133,8 @@ fn serialized_body_equals_cloud_api_body() {
         "discount_to_user": 0.2,
         "served_provider_tier": "near",
         "served_provider_type": "vllm",
-        "served_via_fallback": true
+        "served_via_fallback": true,
+        "signatures": [{"chat_id": "chatcmpl-test-002", "signing_algo": "ecdsa", "signing_address": "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", "signature": "0xc4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4", "signature_kind": "gateway"}, {"chat_id": "chatcmpl-test-002", "signing_algo": "ed25519", "signing_address": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7", "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", "signature": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5", "signature_kind": "provider_tee"}]
     });
     let wire: Value =
         serde_json::from_str(&envelope(report(CHAT_FULL)).try_to_json().unwrap()).unwrap();
@@ -153,6 +154,7 @@ fn optional_chat_fields_are_omitted_when_absent() {
         "ttft_ms",
         "avg_itl_ms",
         "discount_to_user",
+        "signatures",
     ] {
         assert!(!obj.contains_key(key), "{key} must be omitted");
     }
@@ -599,4 +601,119 @@ fn non_object_usage_is_reported_missing_inference_id() {
             Err(EnvelopeError::MissingField("inference_id"))
         ));
     }
+}
+
+type Mutation = Box<dyn Fn(&mut Vec<Value>)>;
+
+fn with_signatures(mutate: impl FnOnce(&mut Vec<Value>)) -> Value {
+    let mut usage: Value = serde_json::from_str(CHAT_FULL).unwrap();
+    let list = usage["signatures"].as_array_mut().unwrap();
+    mutate(list);
+    usage
+}
+
+#[test]
+fn signatures_roundtrip_and_are_optional() {
+    let parsed = expect_v2(&message(serde_json::from_str(CHAT_FULL).unwrap()));
+    assert_eq!(parsed.usage.signatures.as_ref().unwrap().len(), 2);
+    let plain = expect_v2(&message(serde_json::from_str(CHAT).unwrap()));
+    assert!(plain.usage.signatures.is_none());
+}
+
+#[test]
+fn malformed_signatures_are_refused_without_echo() {
+    let marker = "zq-free-text-marker";
+    let cases: Vec<(&str, Mutation)> = vec![
+        ("text", Box::new(move |l| l[0]["text"] = json!(marker))),
+        (
+            "text_one_hash",
+            Box::new(|l| l[0]["text"] = json!("a".repeat(64))),
+        ),
+        (
+            "text_non_hex",
+            Box::new(|l| l[0]["text"] = json!(format!("{}:{}", "g".repeat(64), "a".repeat(64)))),
+        ),
+        (
+            "signature",
+            Box::new(move |l| l[0]["signature"] = json!(marker)),
+        ),
+        (
+            "signature_short",
+            Box::new(|l| l[0]["signature"] = json!("ab")),
+        ),
+        (
+            "signature_long",
+            Box::new(|l| l[0]["signature"] = json!("a".repeat(200))),
+        ),
+        (
+            "address",
+            Box::new(move |l| l[0]["signing_address"] = json!(marker)),
+        ),
+        (
+            "address_long",
+            Box::new(|l| l[0]["signing_address"] = json!("a".repeat(80))),
+        ),
+        ("chat_id_empty", Box::new(|l| l[0]["chat_id"] = json!(""))),
+        (
+            "duplicate",
+            Box::new(|l| {
+                let c = l[0].clone();
+                l[1] = c;
+            }),
+        ),
+        (
+            "too_many",
+            Box::new(|l| {
+                let c = l[0].clone();
+                for i in 0..9 {
+                    let mut e = c.clone();
+                    e["chat_id"] = json!(format!("c{i}"));
+                    l.push(e);
+                }
+            }),
+        ),
+    ];
+    for (name, mutate) in cases {
+        let usage = with_signatures(mutate);
+        let err = parse_message(&message(usage)).unwrap_err();
+        assert!(
+            matches!(err, EnvelopeError::InvalidField("signatures")),
+            "{name}: {err:?}"
+        );
+        assert!(
+            !err.to_string().contains(marker) && !format!("{err:?}").contains(marker),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn unknown_signing_algo_or_kind_is_classified_unknown() {
+    for (key, value) in [("signing_algo", "rsa"), ("signature_kind", "other")] {
+        let usage = with_signatures(|l| l[0][key] = json!(value));
+        assert_eq!(
+            parse_message(&message(usage)).unwrap_err().class(),
+            FailureClass::Unknown,
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn encode_refuses_malformed_signatures_without_echo() {
+    let marker = "zq-free-text-marker";
+    let mut r = report(CHAT_FULL);
+    r.signatures.as_mut().unwrap()[0].text = marker.to_owned();
+    let err = envelope(r).try_to_json().unwrap_err();
+    assert_eq!(err, EncodeError::InvalidField("signatures"));
+    assert!(!err.to_string().contains(marker) && !format!("{err:?}").contains(marker));
+}
+
+#[test]
+fn signature_hex_may_be_upper_case_and_prefix_is_optional() {
+    let usage = with_signatures(|l| {
+        l[0]["signing_address"] = json!(format!("0x{}", "AB".repeat(20)));
+        l[1]["signature"] = json!("0x".to_owned() + &"cd".repeat(64));
+    });
+    assert!(parse_message(&message(usage)).is_ok());
 }

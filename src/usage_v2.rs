@@ -33,9 +33,89 @@ pub struct InternalUsageReportV2 {
     /// Optional provider-side discount as a fraction of list price (`0.2` = 20% off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discount_to_user: Option<f64>,
+    /// Chat signatures for the response, at most [`MAX_SIGNATURES`]. Identifiers and hashes
+    /// only; see [`ChatSignatureV2::is_well_formed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signatures: Option<Vec<ChatSignatureV2>>,
     /// The usage payload.
     #[serde(flatten)]
     pub usage: RecordUsageApiRequestV2,
+}
+
+/// Most signatures one message may carry (two algorithms for each of a few chats).
+pub const MAX_SIGNATURES: usize = 8;
+
+/// Signing algorithm of a chat signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SigningAlgo {
+    Ecdsa,
+    Ed25519,
+}
+
+/// Which key produced a chat signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureKind {
+    ProviderTee,
+    Gateway,
+}
+
+/// One chat signature, stored by the consumer keyed by `(chat_id, signing_algo)`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChatSignatureV2 {
+    /// Identifier of the chat the signature covers (the upstream request identifier).
+    pub chat_id: String,
+    pub signing_algo: SigningAlgo,
+    /// Signer address: hex with an optional `0x` prefix, 40 to 64 digits.
+    pub signing_address: String,
+    /// The signed text: `<request hash>:<response hash>`, each a 64-digit hex hash.
+    pub text: String,
+    /// The signature: hex with an optional `0x` prefix, 128 to 130 digits.
+    pub signature: String,
+    /// Which key produced the signature; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_kind: Option<SignatureKind>,
+}
+
+fn is_hex_len(s: &str, digits: std::ops::RangeInclusive<usize>) -> bool {
+    let body = s.strip_prefix("0x").unwrap_or(s);
+    digits.contains(&body.len()) && body.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl ChatSignatureV2 {
+    /// Whether every field has its identifier or hash shape, so that no free text can be
+    /// carried: non-empty `chat_id`, hex address and signature within bounds, and a text of
+    /// two 64-digit hex hashes joined by `:`.
+    pub fn is_well_formed(&self) -> bool {
+        let text_ok = self.text.len() == 129
+            && self
+                .text
+                .split_once(':')
+                .is_some_and(|(a, b)| is_hex_len(a, 64..=64) && is_hex_len(b, 64..=64))
+            && !self.text.contains("0x");
+        !self.chat_id.is_empty()
+            && is_hex_len(&self.signing_address, 40..=64)
+            && is_hex_len(&self.signature, 128..=130)
+            && text_ok
+    }
+}
+
+impl InternalUsageReportV2 {
+    /// Whether the signature list is within bounds, every entry is well formed, and no
+    /// `(chat_id, signing_algo)` pair repeats.
+    pub fn signatures_are_well_formed(&self) -> bool {
+        let Some(list) = &self.signatures else {
+            return true;
+        };
+        list.len() <= MAX_SIGNATURES
+            && list.iter().all(ChatSignatureV2::is_well_formed)
+            && list.iter().enumerate().all(|(i, a)| {
+                list[..i]
+                    .iter()
+                    .all(|b| !(a.chat_id == b.chat_id && a.signing_algo == b.signing_algo))
+            })
+    }
 }
 
 /// Version 2 usage payload, a tagged union on `type`.

@@ -17,6 +17,7 @@ pub use usage::{
     ServedProviderType,
 };
 pub use usage_v2::{
-    CacheWrite, InferenceType, InternalUsageReportV2, ProviderServiceTier, RecordUsageApiRequestV2,
-    RequestedServiceTier, StopReason,
+    CacheWrite, ChatSignatureV2, InferenceType, InternalUsageReportV2, ProviderServiceTier,
+    RecordUsageApiRequestV2, RequestedServiceTier, SignatureKind, SigningAlgo, StopReason,
+    MAX_SIGNATURES,
 };

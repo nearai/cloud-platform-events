@@ -19,5 +19,23 @@
   "discount_to_user": 0.2,
   "served_provider_tier": "near",
   "served_provider_type": "vllm",
-  "served_via_fallback": true
+  "served_via_fallback": true,
+  "signatures": [
+    {
+      "chat_id": "chatcmpl-test-002",
+      "signing_algo": "ecdsa",
+      "signing_address": "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "signature": "0xc4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+      "signature_kind": "gateway"
+    },
+    {
+      "chat_id": "chatcmpl-test-002",
+      "signing_algo": "ed25519",
+      "signing_address": "d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "signature": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      "signature_kind": "provider_tee"
+    }
+  ]
 }
