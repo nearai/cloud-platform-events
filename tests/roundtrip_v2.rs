@@ -1,7 +1,8 @@
 use cloud_platform_events::{
     parse_message, CacheWrite, EncodeError, EnvelopeError, FailureClass, InferenceType,
     InternalUsageReportV2, ParsedMessage, Producer, ProviderServiceTier, RecordUsageApiRequestV2,
-    RequestedServiceTier, StopReason, UsageEnvelopeV2, CURRENT_USAGE_VERSION, MAX_ENVELOPE_BYTES,
+    RequestedServiceTier, SigningAlgo, StopReason, UsageEnvelopeV2, CURRENT_USAGE_VERSION,
+    MAX_ENVELOPE_BYTES,
 };
 use serde_json::{json, Value};
 
@@ -40,6 +41,7 @@ fn envelope(usage: InternalUsageReportV2) -> UsageEnvelopeV2 {
         producer: Producer::CloudApi,
         emitted_at: EMITTED_AT.parse().unwrap(),
         usage,
+        signatures_dropped: 0,
     }
 }
 
@@ -621,69 +623,121 @@ fn signatures_roundtrip_and_are_optional() {
 }
 
 #[test]
-fn malformed_signatures_are_refused_without_echo() {
-    let marker = "zq-free-text-marker";
+fn invalid_signature_entries_are_dropped_and_counted_and_the_usage_is_kept() {
+    // Each case damages entry 0 (a gateway ecdsa signature); entry 1 stays good.
     let cases: Vec<(&str, Mutation)> = vec![
-        ("text", Box::new(move |l| l[0]["text"] = json!(marker))),
+        ("text", Box::new(|l| l[0]["text"] = json!("free text here"))),
         (
             "text_one_hash",
             Box::new(|l| l[0]["text"] = json!("a".repeat(64))),
         ),
         (
-            "text_non_hex",
-            Box::new(|l| l[0]["text"] = json!(format!("{}:{}", "g".repeat(64), "a".repeat(64)))),
-        ),
-        (
-            "signature",
-            Box::new(move |l| l[0]["signature"] = json!(marker)),
-        ),
-        (
-            "signature_short",
-            Box::new(|l| l[0]["signature"] = json!("ab")),
+            "signature_empty",
+            Box::new(|l| l[0]["signature"] = json!("")),
         ),
         (
             "signature_long",
-            Box::new(|l| l[0]["signature"] = json!("a".repeat(200))),
+            Box::new(|l| l[0]["signature"] = json!("a".repeat(1025))),
         ),
         (
-            "address",
-            Box::new(move |l| l[0]["signing_address"] = json!(marker)),
+            "signature_space",
+            Box::new(|l| l[0]["signature"] = json!("ab cd")),
         ),
         (
             "address_long",
-            Box::new(|l| l[0]["signing_address"] = json!("a".repeat(80))),
+            Box::new(|l| l[0]["signing_address"] = json!("a".repeat(256))),
+        ),
+        (
+            "address_empty",
+            Box::new(|l| l[0]["signing_address"] = json!("")),
         ),
         ("chat_id_empty", Box::new(|l| l[0]["chat_id"] = json!(""))),
         (
-            "duplicate",
-            Box::new(|l| {
-                let c = l[0].clone();
-                l[1] = c;
-            }),
+            "chat_id_space",
+            Box::new(|l| l[0]["chat_id"] = json!("a b")),
         ),
         (
-            "too_many",
+            "unknown_algo",
+            Box::new(|l| l[0]["signing_algo"] = json!("rsa")),
+        ),
+        (
+            "unknown_kind",
+            Box::new(|l| l[0]["signature_kind"] = json!("other")),
+        ),
+        ("wrong_type", Box::new(|l| l[0]["signature"] = json!(7))),
+        ("not_an_object", Box::new(|l| l[0] = json!("x"))),
+        (
+            "duplicate",
             Box::new(|l| {
-                let c = l[0].clone();
-                for i in 0..9 {
-                    let mut e = c.clone();
-                    e["chat_id"] = json!(format!("c{i}"));
-                    l.push(e);
-                }
+                let c = l[1].clone();
+                l[0] = c;
             }),
         ),
     ];
     for (name, mutate) in cases {
         let usage = with_signatures(mutate);
-        let err = parse_message(&message(usage)).unwrap_err();
-        assert!(
-            matches!(err, EnvelopeError::InvalidField("signatures")),
-            "{name}: {err:?}"
-        );
-        assert!(
-            !err.to_string().contains(marker) && !format!("{err:?}").contains(marker),
-            "{name}"
-        );
+        let parsed = expect_v2(&message(usage));
+        assert_eq!(parsed.signatures_dropped, 1, "{name}");
+        let kept = parsed.usage.signatures.expect("good entry kept");
+        assert_eq!(kept.len(), 1, "{name}");
+        assert_eq!(kept[0].signing_algo, SigningAlgo::Ed25519, "{name}");
+        // The billing fields are intact.
+        assert_eq!(parsed.usage.model_id, report(CHAT_FULL).model_id, "{name}");
+    }
+}
+
+#[test]
+fn too_many_signatures_keep_the_first_eight() {
+    let usage = with_signatures(|l| {
+        let c = l[0].clone();
+        for i in 0..9 {
+            let mut e = c.clone();
+            e["chat_id"] = json!(format!("c{i}"));
+            l.push(e);
+        }
+    });
+    let parsed = expect_v2(&message(usage));
+    assert_eq!(parsed.usage.signatures.unwrap().len(), 8);
+    assert_eq!(parsed.signatures_dropped, 3);
+}
+
+#[test]
+fn malformed_signatures_field_is_dropped_whole() {
+    for bad in [json!("text"), json!({"a": 1}), json!(7)] {
+        let mut usage: Value = serde_json::from_str(CHAT_FULL).unwrap();
+        usage["signatures"] = bad;
+        let parsed = expect_v2(&message(usage));
+        assert!(parsed.usage.signatures.is_none());
+        assert_eq!(parsed.signatures_dropped, 1);
+    }
+    for absent in [json!(null), json!([])] {
+        let mut usage: Value = serde_json::from_str(CHAT_FULL).unwrap();
+        usage["signatures"] = absent;
+        let parsed = expect_v2(&message(usage));
+        assert!(parsed.usage.signatures.is_none());
+        assert_eq!(parsed.signatures_dropped, 0);
+    }
+    let parsed = expect_v2(&message(serde_json::from_str(CHAT_FULL).unwrap()));
+    assert_eq!(parsed.signatures_dropped, 0);
+}
+
+#[test]
+fn chat_id_is_one_to_255_printable_ascii_bytes_at_read_and_encode() {
+    let cases: Vec<(&str, String, bool)> = vec![
+        ("255", "a".repeat(255), true),
+        ("256", "a".repeat(256), false),
+        ("space", "a b".into(), false),
+        ("nul", "a\u{0}b".into(), false),
+        ("non_ascii", "chat\u{e9}".into(), false),
+        ("empty", String::new(), false),
+    ];
+    for (name, id, ok) in cases {
+        let usage = with_signatures(|l| l[0]["chat_id"] = json!(id.clone()));
+        let parsed = expect_v2(&message(usage));
+        assert_eq!(parsed.signatures_dropped == 0, ok, "read {name}");
+        let mut r = report(CHAT_FULL);
+        r.signatures.as_mut().unwrap()[0].chat_id = id;
+        assert_eq!(envelope(r).try_to_json().is_ok(), ok, "encode {name}");
     }
 }
 
@@ -765,19 +819,8 @@ fn signature_text_formats_match_the_consumer() {
                 }
             }
         });
-        assert_eq!(parse_message(&message(usage)).is_ok(), ok, "{name}");
-    }
-}
-
-#[test]
-fn unknown_signing_algo_or_kind_is_classified_unknown() {
-    for (key, value) in [("signing_algo", "rsa"), ("signature_kind", "other")] {
-        let usage = with_signatures(|l| l[0][key] = json!(value));
-        assert_eq!(
-            parse_message(&message(usage)).unwrap_err().class(),
-            FailureClass::Unknown,
-            "{key}"
-        );
+        let parsed = expect_v2(&message(usage));
+        assert_eq!(parsed.signatures_dropped == 0, ok, "{name}");
     }
 }
 
@@ -792,10 +835,10 @@ fn encode_refuses_malformed_signatures_without_echo() {
 }
 
 #[test]
-fn signature_hex_may_be_upper_case_and_prefix_is_optional() {
+fn address_and_signature_accept_any_printable_ascii_within_bounds() {
     let usage = with_signatures(|l| {
-        l[0]["signing_address"] = json!(format!("0x{}", "AB".repeat(20)));
-        l[1]["signature"] = json!("0x".to_owned() + &"cd".repeat(64));
+        l[0]["signing_address"] = json!("a".repeat(255));
+        l[1]["signature"] = json!("Zm9v+/=".repeat(100));
     });
-    assert!(parse_message(&message(usage)).is_ok());
+    assert_eq!(expect_v2(&message(usage)).signatures_dropped, 0);
 }

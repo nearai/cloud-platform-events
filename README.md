@@ -28,6 +28,12 @@ types and the version 1 reader are unchanged; a version 1 message still reads as
 
 The reader checks shape and identifiers, not numeric ranges; the consumer owns range checks.
 
+Chat signatures (`signatures`) are ancillary to the usage record. The reader drops any entry that
+is malformed, repeats a `(chat_id, signing_algo)` pair or exceeds the limit of 8, keeps the usage,
+and reports the number dropped as `UsageEnvelopeV2::signatures_dropped`. Encoding refuses an invalid
+list, so a producer must drop a signature it cannot validate before encoding; billing must never
+depend on a signature.
+
 ## Validation
 
 Run `cargo test` for round-trip, reader, and duration checks, and

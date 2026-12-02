@@ -55,6 +55,9 @@ pub struct UsageEnvelopeV2 {
     pub producer: Producer,
     pub emitted_at: Timestamp,
     pub usage: InternalUsageReportV2,
+    /// Number of `signatures` entries the reader dropped as invalid (or 1 for a value that
+    /// was not a list). The usage itself is kept. Always 0 on a message built for encoding.
+    pub signatures_dropped: usize,
 }
 
 /// Result of reading one message.
@@ -344,18 +347,26 @@ fn read_v2(obj: &Map<String, Value>) -> Result<ParsedMessage, EnvelopeError> {
             return Err(EnvelopeError::InvalidField(name));
         }
     }
-    let usage = InternalUsageReportV2::deserialize(raw)?;
+    // Signatures are ancillary: an invalid entry is dropped and counted, never a reason to
+    // refuse the usage.
+    let mut body = raw.as_object().cloned().unwrap_or_default();
+    let raw_signatures = body.remove("signatures");
+    let mut usage = InternalUsageReportV2::deserialize(Value::Object(body))?;
+    let mut signatures_dropped = 0;
+    if let Some(raw_signatures) = raw_signatures.filter(|v| !v.is_null()) {
+        let (kept, dropped) = InternalUsageReportV2::filter_signatures(&raw_signatures);
+        usage.signatures = kept;
+        signatures_dropped = dropped;
+    }
     if !usage.usage.accepts(usage.inference_type) {
         return Err(EnvelopeError::InvalidField("inference_type"));
-    }
-    if !usage.signatures_are_well_formed() {
-        return Err(EnvelopeError::InvalidField("signatures"));
     }
     Ok(ParsedMessage::UsageV2(UsageEnvelopeV2 {
         v: CURRENT_USAGE_VERSION,
         producer,
         emitted_at,
         usage,
+        signatures_dropped,
     }))
 }
 

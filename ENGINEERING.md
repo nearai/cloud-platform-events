@@ -36,6 +36,9 @@ Wire shape, for every message:
   producer's lowercase UUID for the usage record, the consumer's dedupe key), a required `model_id` and `inference_type`, an optional `id`, and, on chat
   completions, optional cache-write, provider and requested tiers, stop-reason and latency fields.
   A stop reason the producer cannot map is the fixed value `other`; no upstream text is carried.
+  Optional chat `signatures` are identifiers and hashes only. The reader drops invalid entries and
+  counts them (`signatures_dropped`) without refusing the usage; the producer drops an entry it cannot
+  validate before encoding, since encoding refuses an invalid list.
 
 The reader reports, and does not fail on, a message whose `type` it does not handle
 (`ParsedMessage::UnknownType`) or whose `v` it does not support (`ParsedMessage::UnknownVersion`). Versions 1 and 2 are read: `ParsedMessage::Usage` is version 1

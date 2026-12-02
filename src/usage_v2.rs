@@ -34,7 +34,9 @@ pub struct InternalUsageReportV2 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discount_to_user: Option<f64>,
     /// Chat signatures for the response, at most [`MAX_SIGNATURES`]. Identifiers and hashes
-    /// only; see [`ChatSignatureV2::is_well_formed`].
+    /// only; see [`ChatSignatureV2::is_well_formed`]. A producer must drop a signature it
+    /// cannot validate before encoding, so billing never depends on it: encoding refuses an
+    /// invalid list, while the reader drops invalid entries and keeps the usage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signatures: Option<Vec<ChatSignatureV2>>,
     /// The usage payload.
@@ -64,25 +66,30 @@ pub enum SignatureKind {
 /// One chat signature, stored by the consumer keyed by `(chat_id, signing_algo)`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChatSignatureV2 {
-    /// Identifier of the chat the signature covers (the upstream request identifier).
+    /// Identifier of the chat the signature covers (the upstream request identifier):
+    /// 1 to 255 printable non-space ASCII bytes.
     pub chat_id: String,
     pub signing_algo: SigningAlgo,
-    /// Signer address: hex with an optional `0x` prefix, 40 to 64 digits.
+    /// Signer address: 1 to 255 printable non-space ASCII bytes.
     pub signing_address: String,
     /// The signed text: `<request hash>:<response hash>`, or for a provider signature (or
     /// an absent kind) `<model id>:<request hash>:<response hash>`. Hashes are lowercase
     /// 64-digit hex; the model id is 1 to 256 printable non-space ASCII characters.
     pub text: String,
-    /// The signature: hex with an optional `0x` prefix, 128 to 130 digits.
+    /// The signature: 1 to 1024 printable non-space ASCII bytes.
     pub signature: String,
     /// Which key produced the signature; absent when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_kind: Option<SignatureKind>,
 }
 
-fn is_hex_len(s: &str, digits: std::ops::RangeInclusive<usize>) -> bool {
-    let body = s.strip_prefix("0x").unwrap_or(s);
-    digits.contains(&body.len()) && body.bytes().all(|b| b.is_ascii_hexdigit())
+/// Longest `chat_id` and `signing_address`, in bytes.
+const MAX_ID_LEN: usize = 255;
+/// Longest `signature`, in bytes.
+const MAX_SIGNATURE_LEN: usize = 1024;
+
+fn is_graphic_len(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// Longest model id accepted as the `provider_tee` text prefix.
@@ -120,12 +127,13 @@ fn signature_text_is_valid(kind: Option<SignatureKind>, text: &str) -> bool {
 
 impl ChatSignatureV2 {
     /// Whether every field has its identifier or hash shape, so that no free text can be
-    /// carried: non-empty `chat_id`, hex address and signature within bounds, and a text in
-    /// one of the two signed-payload formats for the signature kind.
+    /// carried: `chat_id` and `signing_address` of 1 to 255 and `signature` of 1 to 1024
+    /// printable non-space ASCII bytes, and a text in one of the two signed-payload formats
+    /// for the signature kind.
     pub fn is_well_formed(&self) -> bool {
-        !self.chat_id.is_empty()
-            && is_hex_len(&self.signing_address, 40..=64)
-            && is_hex_len(&self.signature, 128..=130)
+        is_graphic_len(&self.chat_id, MAX_ID_LEN)
+            && is_graphic_len(&self.signing_address, MAX_ID_LEN)
+            && is_graphic_len(&self.signature, MAX_SIGNATURE_LEN)
             && signature_text_is_valid(self.signature_kind, &self.text)
     }
 }
@@ -347,5 +355,38 @@ impl RecordUsageApiRequestV2 {
             Self::AudioTranscription { .. } => kind == T::AudioTranscription,
             Self::Decisions { .. } => kind == T::Decisions,
         }
+    }
+}
+
+impl InternalUsageReportV2 {
+    /// Filter a raw `signatures` value the way the reader does: keep the entries that
+    /// deserialize, are well formed and do not repeat a `(chat_id, signing_algo)` pair, up to
+    /// [`MAX_SIGNATURES`]. Returns the kept list (`None` when nothing is kept) and the number
+    /// of entries dropped. A value that is not a list is dropped whole and counts as one.
+    pub(crate) fn filter_signatures(
+        raw: &serde_json::Value,
+    ) -> (Option<Vec<ChatSignatureV2>>, usize) {
+        let Some(items) = raw.as_array() else {
+            return (None, 1);
+        };
+        let mut kept: Vec<ChatSignatureV2> = Vec::new();
+        let mut dropped = 0;
+        for item in items {
+            let entry = ChatSignatureV2::deserialize(item)
+                .ok()
+                .filter(ChatSignatureV2::is_well_formed);
+            match entry {
+                Some(e)
+                    if kept.len() < MAX_SIGNATURES
+                        && !kept.iter().any(|k| {
+                            k.chat_id == e.chat_id && k.signing_algo == e.signing_algo
+                        }) =>
+                {
+                    kept.push(e)
+                }
+                _ => dropped += 1,
+            }
+        }
+        ((!kept.is_empty()).then_some(kept), dropped)
     }
 }
