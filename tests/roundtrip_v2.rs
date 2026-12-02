@@ -688,6 +688,88 @@ fn malformed_signatures_are_refused_without_echo() {
 }
 
 #[test]
+fn signature_text_formats_match_the_consumer() {
+    let h = "a".repeat(64);
+    let g = "0123456789abcdef".repeat(4);
+    let cases: Vec<(&str, Option<&str>, String, bool)> = vec![
+        ("gateway pair", Some("gateway"), format!("{h}:{g}"), true),
+        ("tee pair", Some("provider_tee"), format!("{h}:{g}"), true),
+        (
+            "tee with model",
+            Some("provider_tee"),
+            format!("zai-org/GLM-4.6:{h}:{g}"),
+            true,
+        ),
+        (
+            "model id with colon",
+            Some("provider_tee"),
+            format!("vendor/model:free:{h}:{g}"),
+            true,
+        ),
+        ("legacy pair", None, format!("{h}:{g}"), true),
+        ("legacy with model", None, format!("m:{h}:{g}"), true),
+        (
+            "gateway with model",
+            Some("gateway"),
+            format!("m:{h}:{g}"),
+            false,
+        ),
+        (
+            "uppercase hex",
+            Some("gateway"),
+            format!("{}:{g}", h.to_uppercase()),
+            false,
+        ),
+        ("short hash", Some("gateway"), format!("abc:{g}"), false),
+        ("one part", Some("gateway"), h.clone(), false),
+        ("empty", None, String::new(), false),
+        (
+            "empty model",
+            Some("provider_tee"),
+            format!(":{h}:{g}"),
+            false,
+        ),
+        (
+            "model with space",
+            Some("provider_tee"),
+            format!("a b:{h}:{g}"),
+            false,
+        ),
+        ("free text", None, "the user asked about cats".into(), false),
+        (
+            "long model",
+            Some("provider_tee"),
+            format!("{}:{h}:{g}", "m".repeat(257)),
+            false,
+        ),
+        (
+            "max model",
+            Some("provider_tee"),
+            format!("{}:{h}:{g}", "m".repeat(256)),
+            true,
+        ),
+        (
+            "non-ascii model",
+            Some("provider_tee"),
+            format!("modèle:{h}:{g}"),
+            false,
+        ),
+    ];
+    for (name, kind, text, ok) in cases {
+        let usage = with_signatures(|l| {
+            l[0]["text"] = json!(text);
+            match kind {
+                Some(k) => l[0]["signature_kind"] = json!(k),
+                None => {
+                    l[0].as_object_mut().unwrap().remove("signature_kind");
+                }
+            }
+        });
+        assert_eq!(parse_message(&message(usage)).is_ok(), ok, "{name}");
+    }
+}
+
+#[test]
 fn unknown_signing_algo_or_kind_is_classified_unknown() {
     for (key, value) in [("signing_algo", "rsa"), ("signature_kind", "other")] {
         let usage = with_signatures(|l| l[0][key] = json!(value));

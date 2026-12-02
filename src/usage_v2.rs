@@ -69,7 +69,9 @@ pub struct ChatSignatureV2 {
     pub signing_algo: SigningAlgo,
     /// Signer address: hex with an optional `0x` prefix, 40 to 64 digits.
     pub signing_address: String,
-    /// The signed text: `<request hash>:<response hash>`, each a 64-digit hex hash.
+    /// The signed text: `<request hash>:<response hash>`, or for a provider signature (or
+    /// an absent kind) `<model id>:<request hash>:<response hash>`. Hashes are lowercase
+    /// 64-digit hex; the model id is 1 to 256 printable non-space ASCII characters.
     pub text: String,
     /// The signature: hex with an optional `0x` prefix, 128 to 130 digits.
     pub signature: String,
@@ -83,21 +85,48 @@ fn is_hex_len(s: &str, digits: std::ops::RangeInclusive<usize>) -> bool {
     digits.contains(&body.len()) && body.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Longest model id accepted as the `provider_tee` text prefix.
+const MAX_MODEL_ID_LEN: usize = 256;
+
+fn is_hash(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `text` is a signed payload the consumer accepts: `{request_hash}:{response_hash}`
+/// for any kind, or `{model_id}:{request_hash}:{response_hash}` for `provider_tee` and for an
+/// absent kind. Hashes are lowercase hex sha256 digests; the model id is 1 to 256 printable
+/// non-space ASCII characters and may itself contain `:` (the text is split from the right).
+fn signature_text_is_valid(kind: Option<SignatureKind>, text: &str) -> bool {
+    let mut parts = text.rsplitn(3, ':');
+    let (Some(response_hash), Some(request_hash)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    if !is_hash(request_hash) || !is_hash(response_hash) {
+        return false;
+    }
+    match (kind, parts.next()) {
+        (_, None) => true,
+        (Some(SignatureKind::Gateway), Some(_)) => false,
+        (Some(SignatureKind::ProviderTee) | None, Some(model_id)) => {
+            !model_id.is_empty()
+                && model_id.len() <= MAX_MODEL_ID_LEN
+                && model_id.bytes().all(|b| b.is_ascii_graphic())
+        }
+    }
+}
+
 impl ChatSignatureV2 {
     /// Whether every field has its identifier or hash shape, so that no free text can be
-    /// carried: non-empty `chat_id`, hex address and signature within bounds, and a text of
-    /// two 64-digit hex hashes joined by `:`.
+    /// carried: non-empty `chat_id`, hex address and signature within bounds, and a text in
+    /// one of the two signed-payload formats for the signature kind.
     pub fn is_well_formed(&self) -> bool {
-        let text_ok = self.text.len() == 129
-            && self
-                .text
-                .split_once(':')
-                .is_some_and(|(a, b)| is_hex_len(a, 64..=64) && is_hex_len(b, 64..=64))
-            && !self.text.contains("0x");
         !self.chat_id.is_empty()
             && is_hex_len(&self.signing_address, 40..=64)
             && is_hex_len(&self.signature, 128..=130)
-            && text_ok
+            && signature_text_is_valid(self.signature_kind, &self.text)
     }
 }
 
