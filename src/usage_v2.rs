@@ -1,0 +1,226 @@
+//! Payload of a version 2 usage event.
+//!
+//! The version 1 shape (`InternalUsageReport`) plus a required `inference_id` and, on chat
+//! completions, the optional fields the consumer needs to price and store a row exactly as
+//! the producer would. Version 1 types are unchanged and still read by their own reader.
+//!
+//! Only identifiers, enums, numbers and counts are carried. Provider text never appears:
+//! an unmapped stop reason is the unit variant [`StopReason::Other`], and the tier the
+//! provider reported is reduced to a fixed set of values.
+
+use serde::{Deserialize, Serialize};
+
+use crate::usage::ProviderAttribution;
+
+/// Request body of a version 2 usage event, with the usage payload flattened in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InternalUsageReportV2 {
+    /// UUID of the organization to bill.
+    pub organization_id: String,
+    /// UUID of the workspace the usage belongs to.
+    pub workspace_id: String,
+    /// UUID of the API key the usage is attributed to.
+    pub api_key_id: String,
+    /// Lowercase hyphenated UUID of the usage record. Minted once per record before its
+    /// first send and reused on every retry and redelivery; the consumer dedupes on it and
+    /// stores it as is.
+    pub inference_id: String,
+    /// Lowercase hyphenated UUID of the model row the usage was billed against. `model`
+    /// stays the model name.
+    pub model_id: String,
+    /// The stored kind of inference, including the streaming and image-edit variants.
+    pub inference_type: InferenceType,
+    /// Optional provider-side discount as a fraction of list price (`0.2` = 20% off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discount_to_user: Option<f64>,
+    /// The usage payload.
+    #[serde(flatten)]
+    pub usage: RecordUsageApiRequestV2,
+}
+
+/// Version 2 usage payload, a tagged union on `type`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RecordUsageApiRequestV2 {
+    /// Token-based chat completion usage.
+    ChatCompletion {
+        model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_tokens: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_read_tokens: Option<i32>,
+        /// Separately priced cache writes: both the tokens and their price, or neither.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_write: Option<CacheWrite>,
+        /// Cache-write tokens priced by the model's pricing profile (a subset of
+        /// `input_tokens`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profiled_cache_write_tokens: Option<i32>,
+        /// Tier the caller asked the provider for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        requested_service_tier: Option<RequestedServiceTier>,
+        /// Tier the provider reported, reduced to what pricing distinguishes. Absent when
+        /// the provider reported none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider_service_tier: Option<ProviderServiceTier>,
+        /// Why the inference ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<StopReason>,
+        /// Time to first token, in milliseconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttft_ms: Option<i32>,
+        /// Average inter-token latency, in milliseconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avg_itl_ms: Option<f64>,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+    /// Image generation or editing.
+    ImageGeneration {
+        model: String,
+        image_count: i32,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+    /// Input-token-billed, output-less inference.
+    Embedding {
+        model: String,
+        input_tokens: i32,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+    /// Document reranking (billed like [`Self::Embedding`]).
+    Rerank {
+        model: String,
+        input_tokens: i32,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+    /// Text similarity scoring (billed like [`Self::Embedding`]).
+    Score {
+        model: String,
+        input_tokens: i32,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+    /// Privacy/PII classification (billed like [`Self::Embedding`]).
+    PrivacyClassify {
+        model: String,
+        input_tokens: i32,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+    /// Audio transcription, billed by audio duration.
+    AudioTranscription {
+        model: String,
+        /// Audio duration in whole seconds. The consumer validates positivity.
+        duration_seconds: i32,
+        /// Upstream request identifier, absent when the upstream gave none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(flatten)]
+        provider_attribution: ProviderAttribution,
+    },
+}
+
+/// Kind of inference, as stored by the producer. Typed decisions are not reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InferenceType {
+    ChatCompletion,
+    ChatCompletionStream,
+    ImageGeneration,
+    ImageEdit,
+    AudioTranscription,
+    Rerank,
+    Score,
+    Embedding,
+    PrivacyClassify,
+}
+
+/// Separately priced cache writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheWrite {
+    /// Cache-write tokens, a subset of `input_tokens`.
+    pub tokens: i32,
+    /// Price of one cache-write token, in nano-dollars.
+    pub cost_per_token_nano: i64,
+}
+
+/// Service tier the provider reported. `Unknown` stands for any value pricing does not
+/// recognise; the provider's string is never carried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderServiceTier {
+    Default,
+    Flex,
+    Priority,
+    Unknown,
+}
+
+/// Service tier a caller requested for a chat completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequestedServiceTier {
+    Default,
+    Flex,
+    Priority,
+}
+
+/// Why an inference ended. An unmapped upstream value is the unit variant `Other`; the
+/// upstream string is never carried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Completed,
+    Incomplete,
+    Length,
+    ContentFilter,
+    ClientDisconnect,
+    ProviderError,
+    Timeout,
+    ToolCalls,
+    Stop,
+    RateLimited,
+    Other,
+}
+
+impl RecordUsageApiRequestV2 {
+    /// Whether `kind` is a stored inference type this payload can describe: chat completions
+    /// are plain or streaming, image generation is generation or edit, and every other
+    /// payload has exactly one type.
+    pub fn accepts(&self, kind: InferenceType) -> bool {
+        use InferenceType as T;
+        match self {
+            Self::ChatCompletion { .. } => {
+                matches!(kind, T::ChatCompletion | T::ChatCompletionStream)
+            }
+            Self::ImageGeneration { .. } => matches!(kind, T::ImageGeneration | T::ImageEdit),
+            Self::Embedding { .. } => kind == T::Embedding,
+            Self::Rerank { .. } => kind == T::Rerank,
+            Self::Score { .. } => kind == T::Score,
+            Self::PrivacyClassify { .. } => kind == T::PrivacyClassify,
+            Self::AudioTranscription { .. } => kind == T::AudioTranscription,
+        }
+    }
+}

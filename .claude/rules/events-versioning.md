@@ -3,9 +3,9 @@
 - **C1** Envelope and payload types live only in this crate. Producers and the consumer use
   the crate; nobody hand-writes the JSON. cloud-api's own request type is untouched.
 - **C2** Envelope: `{"type":"usage","v":<u16>,"producer":<enum>,"emitted_at":<RFC 3339>,"usage":<payload>}`.
-  The phase 1 payload is today's `/v1/internal/usage` body.
+  The version 1 payload is today's `/v1/internal/usage` body.
   - `type` discriminates event kinds. Each type is versioned by its own `v`.
-  - `producer` is a closed enum (`openrouter-gateway`, `fixtures-staging`). Unknown values map
+  - `producer` is a closed enum (`openrouter-gateway`, `fixtures-staging`, `cloud-api`). Unknown values map
     to `Other`. Informational only; not authenticated.
   - `emitted_at` is the producer's clock.
 - **C3** Tolerant reader: unknown fields are ignored; required fields are validated. Adding an
