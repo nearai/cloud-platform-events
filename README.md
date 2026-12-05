@@ -48,6 +48,8 @@ producers emit v3 records. Golden vectors and wire fixtures are in
 - 2026-12-02, 3.0.0: `ParsedMessage` gained `UsageV2` and `Producer` gained `CloudApi`, so exhaustive matches must handle them. Version 1 wire bytes and types are unchanged.
 - 2026-12-05, 3.1.0 and 3.2.0: additive; the v3 identifier, money, registry, record and manifest modules.
 
+The current crate version is 3.2.0.
+
 The reader checks shape and identifiers, not numeric ranges; the consumer owns range checks.
 
 Chat signatures (`signatures`) are ancillary to the usage record. The reader drops any entry that
