@@ -32,8 +32,12 @@ fn identifiers_match_golden_vectors() {
         u("888d1240-41a7-59af-a2c3-cedce3c2c331")
     );
     assert_eq!(
-        legacy_message_request_id("abc-123"),
-        u("47dac2d5-d353-5192-97d8-ad021bc82f56")
+        legacy_body_request_id("22222222-3333-4444-8555-666666666666"),
+        legacy_row_request_id(&u("22222222-3333-4444-8555-666666666666"))
+    );
+    assert_ne!(
+        legacy_body_request_id("abc-123"),
+        legacy_body_request_id("msg:abc-123")
     );
     assert_eq!(
         lease_id(&org, "dp1", "dp2:3", ScopeKind::KEY, &key, 20261205),

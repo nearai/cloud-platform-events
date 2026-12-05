@@ -50,10 +50,11 @@ pub fn legacy_row_request_id(row_id: &Uuid) -> Uuid {
     v5(&NS_LEGACY, &row_id.to_string())
 }
 
-/// `request_id` of a legacy queue message that has no row and no `inference_id`:
-/// `UUIDv5(NS_LEGACY, "msg:" message_id)`.
-pub fn legacy_message_request_id(message_id: &str) -> Uuid {
-    v5(&NS_LEGACY, &format!("msg:{message_id}"))
+/// `request_id` of a legacy record that has no `inference_id` and no row, keyed by an id the
+/// producer wrote in the message body (never a queue or topic message id):
+/// `UUIDv5(NS_LEGACY, body_id)`. For a hyphenated UUID this equals [`legacy_row_request_id`].
+pub fn legacy_body_request_id(body_id: &str) -> Uuid {
+    v5(&NS_LEGACY, body_id)
 }
 
 /// Whether `s` is a dp: `^[a-z][a-z0-9-]{0,15}$`.
