@@ -62,6 +62,7 @@ fn usage() -> UsageRecord {
             model_id: "deepseek-ai/DeepSeek-V3.1".into(),
             provider_id: Some("prov-1".into()),
             service_tier: Some(cloud_platform_events::ProviderServiceTier::Default),
+            requested_service_tier: Some(cloud_platform_events::RequestedServiceTier::Priority),
             stop_reason: Some(cloud_platform_events::StopReason::Stop),
             status: UsageStatus::Ok,
             outcome: Outcome::Completed,
@@ -355,6 +356,29 @@ fn records_conform_to_the_manifest_and_nothing_else_does() {
             .contains("gross_nano")
     );
     assert!(mutate(&|v| v["payload"]["product"] = json!("chatty")).contains("product"));
+    // `unknown` is a provider-reported tier only; a request cannot name it.
+    assert!(
+        mutate(&|v| v["payload"]["requested_service_tier"] = json!("unknown"))
+            .contains("requested_service_tier")
+    );
+}
+
+#[test]
+fn a_record_without_a_requested_tier_decodes_to_none() {
+    let mut v = value(&usage());
+    v["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("requested_service_tier");
+    let Ok(manifest::Record::Usage(rec)) = manifest::decode(&serde_json::to_vec(&v).unwrap())
+    else {
+        panic!("record without requested_service_tier refused");
+    };
+    assert_eq!(rec.payload.requested_service_tier, None);
+    assert_eq!(
+        rec.payload.service_tier,
+        Some(cloud_platform_events::ProviderServiceTier::Default)
+    );
 }
 
 #[test]

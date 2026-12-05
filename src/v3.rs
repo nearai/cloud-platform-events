@@ -20,7 +20,7 @@ use crate::registry::{
     AdmissionPath, AdmitStatus, BillingBasis, CacheState, DedupeKind, Env, ErrorType, EventType,
     Meter, MeterUnit, Outcome, Product, ScopeKind, Service, SigAlg, Tier, UsageStatus, WindowKind,
 };
-use crate::usage_v2::{ProviderServiceTier, StopReason};
+use crate::usage_v2::{ProviderServiceTier, RequestedServiceTier, StopReason};
 
 /// Largest record, in bytes.
 pub const MAX_RECORD_BYTES: usize = 65_536;
@@ -221,8 +221,13 @@ pub struct UsagePayload {
     /// Catalog id, at most 64 printable non-space ASCII bytes.
     #[serde(default)]
     pub provider_id: Option<String>,
+    /// The tier the provider reported; `None` when it reported none.
     #[serde(default)]
     pub service_tier: Option<ProviderServiceTier>,
+    /// The tier the caller requested; `None` when the request named none. Pricing uses it when
+    /// the provider reported no tier.
+    #[serde(default)]
+    pub requested_service_tier: Option<RequestedServiceTier>,
     #[serde(default)]
     pub stop_reason: Option<StopReason>,
     pub status: UsageStatus,

@@ -215,6 +215,7 @@ const STOP_REASONS: &[&str] = &[
     "other",
 ];
 const SERVICE_TIERS: &[&str] = &["default", "flex", "priority", "unknown"];
+const REQUESTED_SERVICE_TIERS: &[&str] = &["default", "flex", "priority"];
 
 const PRODUCER: &[Field] = &[
     f("service", Ty::Enum(Service::NAMES), Class::Enum),
@@ -327,6 +328,11 @@ pub const USAGE: &[Field] = &[
     f("model_id", string(128, CharSet::CatalogId), Class::Id),
     n("provider_id", string(64, CharSet::CatalogId), Class::Id),
     n("service_tier", Ty::Enum(SERVICE_TIERS), Class::Enum),
+    n(
+        "requested_service_tier",
+        Ty::Enum(REQUESTED_SERVICE_TIERS),
+        Class::Enum,
+    ),
     n("stop_reason", Ty::Enum(STOP_REASONS), Class::Enum),
     f("status", Ty::Enum(UsageStatus::NAMES), Class::Enum),
     f("outcome", Ty::Enum(Outcome::NAMES), Class::Enum),

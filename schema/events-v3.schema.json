@@ -1297,6 +1297,22 @@
               "type": "string",
               "x-class": "id"
             },
+            "requested_service_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "default",
+                    "flex",
+                    "priority"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
             "response_id": {
               "anyOf": [
                 {
