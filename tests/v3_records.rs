@@ -47,10 +47,7 @@ fn usage() -> UsageRecord {
     let dedupe = dedupe_id(&req, 2);
     let at = ts("2026-12-05T10:11:12.123456Z");
     UsageRecord {
-        header: header(
-            EventType::Usage,
-            event_id(EventType::Usage, &u(ORG), &dedupe.to_string(), 0),
-        ),
+        header: header(EventType::Usage, usage_event_id(&u(ORG), &dedupe)),
         payload: UsagePayload {
             request_id: req.into(),
             attempt: 2,
@@ -235,34 +232,61 @@ fn routing_follows_tier_holder_and_the_leases_flag() {
     assert_eq!(a.scopes[0].window_id, 0);
 
     let org = u(ORG);
-    assert_eq!(cell_for("dp1", &a, &key_day, true), Cell::Home);
+    let cell = |a: &Admission, scope, on| cell_for(&org, "dp1", a, scope, on);
+    assert_eq!(cell(&a, &key_day, true), Cell::Home);
     a.holder = Some("dp2:3".into());
-    // With leases off a set holder is ignored by release and ledger alike.
-    assert_eq!(cell_for("dp1", &a, &key_day, false), Cell::Home);
+    // With leases off a set holder is ignored by release and ledger alike, and counted.
+    assert_eq!(cell(&a, &key_day, false), Cell::Home);
+    assert!(holder_ignored(&a, false));
     assert_eq!(usage_partition_key(&org, a.holder.as_deref(), false), ORG);
     // With leases on it names the child row and the shard partition.
-    let lease = lease_id("dp1", "dp2:3", ScopeKind::KEY, &u(KEY), 20_261_205);
-    assert_eq!(cell_for("dp1", &a, &key_day, true), Cell::Lease(lease));
+    let lease = lease_id(&org, "dp1", "dp2:3", ScopeKind::KEY, &u(KEY), 20_261_205).unwrap();
+    assert_eq!(cell(&a, &key_day, true), Cell::Lease(lease));
+    assert!(!holder_ignored(&a, true));
     assert_eq!(
         usage_partition_key(&org, a.holder.as_deref(), true),
         format!("{ORG}:3")
     );
     assert_eq!(usage_partition_key(&org, Some("dp2"), true), ORG);
-    // A malformed holder never selects a lease.
-    for bad in ["DP2", "dp2:", ":3", "dp2:x", "dp2:1234567", "a b"] {
+    // The event's own dp as holder is the home row; another dp's plain holder is a lease.
+    a.holder = Some("dp1".into());
+    assert_eq!(cell(&a, &key_day, true), Cell::Home);
+    a.holder = Some("dp2".into());
+    assert!(matches!(cell(&a, &key_day, true), Cell::Lease(_)));
+    // A malformed holder never selects a lease or a shard partition.
+    for bad in ["DP2", "dp2:", ":3", "dp2:x", "dp2:1234567", "dp2:01", "a b"] {
         a.holder = Some(bad.into());
-        assert_eq!(cell_for("dp1", &a, &key_day, true), Cell::Home, "{bad}");
+        assert_eq!(cell(&a, &key_day, true), Cell::Home, "{bad}");
+        assert!(holder_ignored(&a, true), "{bad}");
+        assert_eq!(usage_partition_key(&org, Some(bad), true), ORG, "{bad}");
     }
 }
 
 #[test]
-fn balance_change_signs_canonical_bytes_without_sig() {
+fn balance_change_signs_sorted_bytes_that_survive_added_fields() {
     let record = balance_change();
     let canonical = String::from_utf8(record.canonical_bytes()).unwrap();
     let expected = std::fs::read_to_string("tests/fixtures/balance_change_canonical.json").unwrap();
     assert_eq!(canonical, expected.trim_end());
     assert!(!canonical.contains("\"sig\""));
     assert!(canonical.contains("\"remaining_nano\":\"9007199254740993\""));
+    // Absent optionals are omitted, not null: a field added later cannot change old bytes.
+    assert!(!canonical.contains("null"));
+
+    // The bytes derive from the JSON as received: a verifier that does not know a new optional
+    // field still signs over it, and a null spelling of an absent field signs the same.
+    let mut future = value(&record);
+    future["payload"]["epoch_note"] = json!(7);
+    assert_ne!(
+        canonical_bytes_of(&future).unwrap(),
+        record.canonical_bytes()
+    );
+    future["payload"]["epoch_note"] = Value::Null;
+    assert_eq!(
+        canonical_bytes_of(&future).unwrap(),
+        record.canonical_bytes()
+    );
+    assert!(canonical_bytes_of(&json!([1])).is_none());
 
     // Changing the signature does not change the signed bytes; changing a field does.
     let mut other = record.clone();
@@ -306,10 +330,19 @@ fn records_conform_to_the_manifest_and_nothing_else_does() {
         manifest::conforms(RecordKind::Usage, &v).unwrap_err()
     };
     // A field outside the manifest, anywhere, is refused.
-    assert!(mutate(&|v| v["payload"]["prompt"] = json!("x")).contains("prompt"));
-    assert!(mutate(&|v| v["payload"]["admission"]["note"] = json!("x")).contains("note"));
+    // The error names the object, never the sender's field name.
+    let err = mutate(&|v| v["payload"]["prompt"] = json!("x"));
+    assert!(err.contains("payload") && !err.contains("prompt"), "{err}");
+    let err = mutate(&|v| v["payload"]["admission"]["note"] = json!("x"));
+    assert!(err.contains("admission") && !err.contains("note"), "{err}");
     // Free text does not fit an identifier field.
     assert!(mutate(&|v| v["payload"]["model_id"] = json!("a model name")).contains("model_id"));
+    assert!(
+        mutate(&|v| v["payload"]["model_id"] = json!("https://h.example/p?q=1"))
+            .contains("model_id")
+    );
+    assert!(mutate(&|v| v["header"]["partition_key"] = json!("a key")).contains("partition_key"));
+    assert!(mutate(&|v| v["payload"]["dp"] = json!("DP1")).contains("dp"));
     assert!(mutate(&|v| v["payload"]["stop_reason"] = json!("because")).contains("stop_reason"));
     // Bounds: 33 scopes, a money value past 2^53 - 1, a bad enum.
     let scope = usage_v["payload"]["admission"]["scopes"][0].clone();
@@ -322,6 +355,83 @@ fn records_conform_to_the_manifest_and_nothing_else_does() {
             .contains("gross_nano")
     );
     assert!(mutate(&|v| v["payload"]["product"] = json!("chatty")).contains("product"));
+}
+
+#[test]
+fn decode_is_strict() {
+    let usage_bytes = serde_json::to_vec(&usage()).unwrap();
+    let bc = balance_change();
+    let bc_bytes = serde_json::to_vec(&bc).unwrap();
+    assert!(matches!(
+        manifest::decode(&usage_bytes),
+        Ok(manifest::Record::Usage(_))
+    ));
+    assert_eq!(
+        manifest::decode(&bc_bytes),
+        Ok(manifest::Record::BalanceChange(Box::new(bc.clone())))
+    );
+
+    let with = |bytes: &[u8], f: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_slice(bytes).unwrap();
+        f(&mut v);
+        manifest::decode(&serde_json::to_vec(&v).unwrap()).unwrap_err()
+    };
+    // Wrong header version or type, and a record of one kind carrying another's payload.
+    assert!(matches!(
+        with(&usage_bytes, &|v| v["header"]["schema_version"] = json!(2)),
+        manifest::DecodeError::Manifest(_)
+    ));
+    assert!(matches!(
+        with(&usage_bytes, &|v| v["header"]["type"] = json!("telemetry")),
+        manifest::DecodeError::Manifest(_)
+    ));
+    // `signature` has no payload manifest; an unknown type is refused outright.
+    for t in ["signature", "other"] {
+        assert_eq!(
+            with(&usage_bytes, &|v| v["header"]["type"] = json!(t)),
+            manifest::DecodeError::Type
+        );
+    }
+    // A balance change must be signed.
+    assert!(matches!(
+        with(&bc_bytes, &|v| {
+            v["payload"].as_object_mut().unwrap().remove("sig");
+        }),
+        manifest::DecodeError::Manifest(_)
+    ));
+    assert_eq!(manifest::decode(b"{"), Err(manifest::DecodeError::Json));
+    assert_eq!(
+        manifest::decode(&vec![b' '; MAX_RECORD_BYTES + 1]),
+        Err(manifest::DecodeError::TooLarge)
+    );
+}
+
+#[test]
+fn schema_and_rust_agree_on_strings() {
+    // JSON Schema cannot say "-0" is not a canonical decimal or that padding sits only at the
+    // end of a base64 body; the patterns must, and so must the Rust check.
+    let mut bc = value(&balance_change());
+    for bad in ["-0", "-", ""] {
+        bc["payload"]["x_nano"] = json!(bad);
+        assert!(
+            manifest::conforms(RecordKind::BalanceChange, &bc).is_err(),
+            "{bad}"
+        );
+    }
+    bc["payload"]["x_nano"] = json!("0");
+    for bad in ["=", "==", "a=b=", "abc", "ab=c", "abcde===", ""] {
+        bc["payload"]["sig"]["sig"] = json!(bad);
+        assert!(
+            manifest::conforms(RecordKind::BalanceChange, &bc).is_err(),
+            "{bad}"
+        );
+    }
+    for ok in ["c2ln", "b3RoZXI=", "YQ=="] {
+        bc["payload"]["sig"]["sig"] = json!(ok);
+        manifest::conforms(RecordKind::BalanceChange, &bc).unwrap();
+    }
+    let schema = manifest::schema_json();
+    assert!(schema.contains("^(0|-?[1-9][0-9]*)$"));
 }
 
 fn committed_schema_path() -> &'static str {
@@ -341,8 +451,8 @@ fn committed_schema_matches_the_manifest() {
     );
 }
 
-/// Every string in the schema is a closed set or bounded by a pattern, and every field has one
-/// of the known classes: the schema has no free-text field class.
+/// Every schema string is a closed set or bounded by a pattern, and every property has a known
+/// class. That alone cannot tell a tight pattern from a loose one; the test below does.
 fn walk(node: &Value, free_text: &mut Vec<String>) {
     match node {
         Value::Object(m) => {
@@ -376,4 +486,32 @@ fn schema_has_no_free_text_field() {
     walk(&manifest::schema(), &mut offenders);
     assert!(offenders.is_empty(), "{offenders:#?}");
     assert!(!Class::ALL.iter().any(|c| c.as_str().contains("text")));
+
+    // Every string field of the records rejects text a customer could put there.
+    let mut v = value(&usage());
+    let free = [
+        "two words",
+        "https://h.example/p?q=1",
+        "key=value",
+        "line\nbreak",
+    ];
+    let fields = [
+        ("header", "partition_key"),
+        ("header", "producer_host_id"),
+        ("payload", "response_id"),
+        ("payload", "model_id"),
+        ("payload", "provider_id"),
+        ("payload", "dp"),
+    ];
+    for (section, field) in fields {
+        for text in free {
+            let old = std::mem::replace(&mut v[section][field], json!(text));
+            assert!(
+                manifest::conforms(RecordKind::Usage, &v).is_err(),
+                "{field} accepts {text:?}"
+            );
+            v[section][field] = old;
+        }
+    }
+    manifest::conforms(RecordKind::Usage, &v).unwrap();
 }

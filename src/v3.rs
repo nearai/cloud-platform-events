@@ -14,7 +14,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
-use crate::ids::{dedupe_id, lease_id};
+use crate::ids::{dedupe_id, holder_shard, lease_id};
 use crate::money;
 use crate::registry::{
     AdmissionPath, AdmitStatus, BillingBasis, CacheState, DedupeKind, Env, ErrorType, EventType,
@@ -362,41 +362,32 @@ pub enum Cell {
     Lease(Uuid),
 }
 
-/// Parses a holder of the shape the admit response produces: a dp (`^[a-z][a-z0-9-]{0,15}$`)
-/// optionally followed by `:<n>` (1 to 6 digits, a shard of the holder). `None` if malformed,
-/// `Some(None)` for a plain dp holder, `Some(Some(n))` for a shard holder.
-fn holder_shard(holder: &str) -> Option<Option<u32>> {
-    let (dp, shard) = match holder.split_once(':') {
-        Some((dp, n)) => (dp, Some(n)),
-        None => (holder, None),
-    };
-    let dp_ok = (1..=16).contains(&dp.len())
-        && dp.as_bytes()[0].is_ascii_lowercase()
-        && dp
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if !dp_ok {
-        return None;
-    }
-    match shard {
-        None => Some(None),
-        Some(n) if (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) => {
-            n.parse().ok().map(Some)
-        }
-        Some(_) => None,
-    }
-}
-
 /// The cell an event's spend on `scope` is applied to. Release and ledger both call this. It
 /// is `Home` whenever `leases_enabled` is false, whatever `holder` says (a set holder is
-/// ignored), and whenever the holder is absent or malformed.
-pub fn cell_for(dp: &str, admission: &Admission, scope: &ScopeRef, leases_enabled: bool) -> Cell {
+/// ignored), and whenever the holder is absent, malformed, or the event's own `dp`.
+pub fn cell_for(
+    org_id: &Uuid,
+    dp: &str,
+    admission: &Admission,
+    scope: &ScopeRef,
+    leases_enabled: bool,
+) -> Cell {
     match admission.holder.as_deref() {
-        Some(h) if leases_enabled && holder_shard(h).is_some() => {
-            Cell::Lease(lease_id(dp, h, scope.kind, &scope.id.0, scope.window_id))
+        Some(h) if leases_enabled && h != dp => {
+            lease_id(org_id, dp, h, scope.kind, &scope.id.0, scope.window_id)
+                .map_or(Cell::Home, Cell::Lease)
         }
         _ => Cell::Home,
     }
+}
+
+/// Whether a holder is set but ignored, so the caller counts it (`holder_ignored_total`):
+/// leases are off, or the holder is malformed.
+pub fn holder_ignored(admission: &Admission, leases_enabled: bool) -> bool {
+    admission
+        .holder
+        .as_deref()
+        .is_some_and(|h| !leases_enabled || holder_shard(h).is_none())
 }
 
 /// `partition_key` of a usage event: `org_id`, or `org_id:<n>` when leases are on and the

@@ -50,7 +50,7 @@
             "partition_key": {
               "maxLength": 80,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[0-9a-f:-]+$",
               "type": "string",
               "x-class": "id"
             },
@@ -67,14 +67,14 @@
                 "incarnation": {
                   "maxLength": 100,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
                 "instance_id": {
                   "maxLength": 63,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
@@ -101,7 +101,7 @@
             "producer_host_id": {
               "maxLength": 64,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
               "type": "string",
               "x-class": "id"
             },
@@ -148,7 +148,7 @@
             "applied_micro": {
               "maxLength": 20,
               "minLength": 1,
-              "pattern": "^-?(0|[1-9][0-9]*)$",
+              "pattern": "^(0|-?[1-9][0-9]*)$",
               "type": "string",
               "x-class": "money"
             },
@@ -176,14 +176,14 @@
             "parked_micro": {
               "maxLength": 20,
               "minLength": 1,
-              "pattern": "^-?(0|[1-9][0-9]*)$",
+              "pattern": "^(0|-?[1-9][0-9]*)$",
               "type": "string",
               "x-class": "money"
             },
             "remaining_nano": {
               "maxLength": 20,
               "minLength": 1,
-              "pattern": "^-?(0|[1-9][0-9]*)$",
+              "pattern": "^(0|-?[1-9][0-9]*)$",
               "type": "string",
               "x-class": "money"
             },
@@ -220,14 +220,14 @@
                 "kid": {
                   "maxLength": 32,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
                 "sig": {
                   "maxLength": 128,
                   "minLength": 1,
-                  "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+                  "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$",
                   "type": "string",
                   "x-class": "digest"
                 }
@@ -255,7 +255,7 @@
             "threshold_nano": {
               "maxLength": 20,
               "minLength": 1,
-              "pattern": "^-?(0|[1-9][0-9]*)$",
+              "pattern": "^(0|-?[1-9][0-9]*)$",
               "type": "string",
               "x-class": "money"
             },
@@ -286,7 +286,7 @@
             "x_nano": {
               "maxLength": 20,
               "minLength": 1,
-              "pattern": "^-?(0|[1-9][0-9]*)$",
+              "pattern": "^(0|-?[1-9][0-9]*)$",
               "type": "string",
               "x-class": "money"
             }
@@ -369,7 +369,7 @@
             "partition_key": {
               "maxLength": 80,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[0-9a-f:-]+$",
               "type": "string",
               "x-class": "id"
             },
@@ -386,14 +386,14 @@
                 "incarnation": {
                   "maxLength": 100,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
                 "instance_id": {
                   "maxLength": 63,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
@@ -420,7 +420,7 @@
             "producer_host_id": {
               "maxLength": 64,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
               "type": "string",
               "x-class": "id"
             },
@@ -621,7 +621,7 @@
                 {
                   "maxLength": 128,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
                   "type": "string"
                 },
                 {
@@ -784,7 +784,7 @@
             "partition_key": {
               "maxLength": 80,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[0-9a-f:-]+$",
               "type": "string",
               "x-class": "id"
             },
@@ -801,14 +801,14 @@
                 "incarnation": {
                   "maxLength": 100,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
                 "instance_id": {
                   "maxLength": 63,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string",
                   "x-class": "id"
                 },
@@ -835,7 +835,7 @@
             "producer_host_id": {
               "maxLength": 64,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
               "type": "string",
               "x-class": "id"
             },
@@ -921,7 +921,7 @@
                     {
                       "maxLength": 32,
                       "minLength": 1,
-                      "pattern": "^[a-z][a-z0-9-]{0,15}(:[0-9]{1,6})?$",
+                      "pattern": "^[a-z][a-z0-9-]{0,15}(:(0|[1-9][0-9]{0,5}))?$",
                       "type": "string"
                     },
                     {
@@ -1145,7 +1145,7 @@
             "model_id": {
               "maxLength": 128,
               "minLength": 1,
-              "pattern": "^[!-~]+$",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
               "type": "string",
               "x-class": "id"
             },
@@ -1190,7 +1190,7 @@
                 {
                   "maxLength": 64,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
                   "type": "string"
                 },
                 {
@@ -1222,7 +1222,7 @@
                     "host_id": {
                       "maxLength": 64,
                       "minLength": 1,
-                      "pattern": "^[!-~]+$",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                       "type": "string",
                       "x-class": "id"
                     },
@@ -1251,7 +1251,7 @@
                     "kid": {
                       "maxLength": 32,
                       "minLength": 1,
-                      "pattern": "^[!-~]+$",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                       "type": "string",
                       "x-class": "id"
                     },
@@ -1266,7 +1266,7 @@
                     "sig": {
                       "maxLength": 128,
                       "minLength": 1,
-                      "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+                      "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$",
                       "type": "string",
                       "x-class": "digest"
                     }
@@ -1302,7 +1302,7 @@
                 {
                   "maxLength": 128,
                   "minLength": 1,
-                  "pattern": "^[!-~]+$",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
                   "type": "string"
                 },
                 {

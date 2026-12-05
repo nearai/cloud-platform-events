@@ -6,10 +6,11 @@
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::ids::{event_id, scope_key};
-use crate::registry::{EventType, ScopeKind, SigAlg};
+use crate::ids::balance_change_event_id;
+use crate::registry::{ScopeKind, SigAlg};
 use crate::v3::{Header, Id};
 
 /// An `i64` carried as a decimal string: optional `-`, no `+`, no leading zeros, no `-0`.
@@ -82,8 +83,14 @@ impl BalanceChangePayload {
     /// `UUIDv5(NS_EVENTS, "balance_change:" org_id ":" scope_key ":" ver)`.
     pub fn expected_event_id(&self, org_id: &Uuid) -> Option<Uuid> {
         let ver = u64::try_from(self.ver).ok()?;
-        let subject = scope_key(&self.dp, self.scope_kind, &self.scope_id.0, self.window_id);
-        Some(event_id(EventType::BalanceChange, org_id, &subject, ver))
+        Some(balance_change_event_id(
+            org_id,
+            &self.dp,
+            self.scope_kind,
+            &self.scope_id.0,
+            self.window_id,
+            ver,
+        ))
     }
 }
 
@@ -95,20 +102,53 @@ pub struct BalanceChangeRecord {
 }
 
 impl BalanceChangeRecord {
-    /// The bytes the publisher signs: the record serialized as compact JSON with `sig`
-    /// removed and keys in manifest order (the declaration order of these types).
+    /// The bytes the publisher signs; see [`canonical_bytes_of`].
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        #[derive(Serialize)]
-        struct Unsigned<'a> {
-            header: &'a Header,
-            payload: &'a BalanceChangePayload,
-        }
-        let mut payload = self.payload.clone();
-        payload.sig = None;
-        serde_json::to_vec(&Unsigned {
-            header: &self.header,
-            payload: &payload,
-        })
-        .expect("a record of plain fields always serializes")
+        let value = serde_json::to_value(self).expect("a record of plain fields always serializes");
+        canonical_bytes_of(&value).expect("a record serializes to an object")
     }
+}
+
+/// The signed form of a `balance_change` record, computed from the JSON as received so that a
+/// field this version does not know still counts. The record with `payload.sig` removed and
+/// every `null` member omitted (a null optional and an absent one sign the same), as compact
+/// JSON with object keys sorted bytewise at every level. Values are integers, strings and
+/// booleans only, so this is also the RFC 8785 form. `None` if `record` is not an object.
+pub fn canonical_bytes_of(record: &Value) -> Option<Vec<u8>> {
+    fn write(v: &Value, out: &mut String) {
+        match v {
+            Value::Object(map) => {
+                let mut members: Vec<_> = map.iter().filter(|(_, m)| !m.is_null()).collect();
+                members.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+                out.push('{');
+                for (i, (k, m)) in members.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::String(k.clone()).to_string());
+                    out.push(':');
+                    write(m, out);
+                }
+                out.push('}');
+            }
+            Value::Array(items) => {
+                out.push('[');
+                for (i, m) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(m, out);
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut unsigned = record.as_object()?.clone();
+    if let Some(Value::Object(payload)) = unsigned.get_mut("payload") {
+        payload.remove("sig");
+    }
+    let mut out = String::new();
+    write(&Value::Object(unsigned), &mut out);
+    Some(out.into_bytes())
 }

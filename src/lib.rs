@@ -19,6 +19,8 @@ mod usage;
 mod usage_v2;
 pub mod v3;
 
+pub use uuid::Uuid;
+
 pub use envelope::{
     parse_message, EncodeError, EnvelopeError, FailureClass, JsonFault, ParsedMessage, Producer,
     UsageEnvelope, UsageEnvelopeV2, CURRENT_USAGE_VERSION, MAX_ENVELOPE_BYTES,

@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 
 use cloud_platform_events::ids::*;
 use cloud_platform_events::money::*;
-use cloud_platform_events::registry::{EventType, ScopeKind};
+use cloud_platform_events::registry::ScopeKind;
 use uuid::Uuid;
 
 fn u(s: &str) -> Uuid {
@@ -22,12 +22,20 @@ fn identifiers_match_golden_vectors() {
     let dedupe = dedupe_id(&req, 2);
     assert_eq!(dedupe, u("7b1f2234-7775-50e7-aff9-f7136e72cd5d"));
     assert_eq!(
-        event_id(EventType::Usage, &org, &dedupe.to_string(), 0),
+        usage_event_id(&org, &dedupe),
         u("4624dd70-f231-55a9-a0cb-18c9432bffde")
     );
     assert_eq!(
-        event_id(EventType::Telemetry, &org, &req.to_string(), 0),
+        telemetry_event_id(&org, &req, None),
         u("f7da6e0d-0035-51d3-9f98-253502658b6d")
+    );
+    assert_eq!(
+        telemetry_event_id(&org, &req, Some(3)),
+        u("f2de4953-f2dd-56d3-a252-3d2766ef64ee")
+    );
+    assert_eq!(
+        signature_event_id(&org, &u("22222222-3333-4444-8555-666666666666"), 2),
+        u("bfb232d8-89a9-5bea-9366-05bbde522c05")
     );
     assert_eq!(
         entry_id(&dedupe, 1, Some(&lot), 2),
@@ -38,16 +46,14 @@ fn identifiers_match_golden_vectors() {
         u("83ba1178-74bb-5dcf-813c-a36736de3138")
     );
     assert_eq!(
-        lease_id("dp1", "dp2:3", ScopeKind::KEY, &key, 20261205),
-        u("d9477b32-ec6f-51b2-8dc9-25db03bb9f10")
+        lease_id(&org, "dp1", "dp2:3", ScopeKind::KEY, &key, 20261205),
+        Some(u("a1134ce1-97d7-5ebf-9123-5ee7e9ff4c5c"))
     );
 
     let model = model_scope_id("deepseek-ai/DeepSeek-V3.1");
     assert_eq!(model, u("ef83c643-d28a-5e30-acf2-5f801aeb8c56"));
-    let subject = scope_key("dp1", ScopeKind::MODEL, &model, 202612);
-    assert_eq!(subject, format!("dp1:4:{model}:202612"));
     assert_eq!(
-        event_id(EventType::BalanceChange, &org, &subject, 42),
+        balance_change_event_id(&org, "dp1", ScopeKind::MODEL, &model, 202612, 42),
         u("ec16165a-6266-50ba-8c51-4f06425cfa54")
     );
     assert_eq!(
@@ -62,6 +68,30 @@ fn identifiers_match_golden_vectors() {
         composite_scope_id("workspace_model", &org, "org/m:1").unwrap(),
         u("b9bdc18d-ef17-5967-a922-4d53d6ce877e")
     );
+}
+
+#[test]
+fn lease_ids_do_not_collide() {
+    let org = u("11111111-2222-4333-8444-555555555555");
+    let other = u("22222222-2222-4333-8444-555555555555");
+    // A model scope id is the same for every org, so the org must separate the leases.
+    let model = model_scope_id("deepseek-ai/DeepSeek-V3.1");
+    let lease = |o, dp, holder| lease_id(o, dp, holder, ScopeKind::MODEL, &model, 202612);
+    assert_eq!(
+        lease(&org, "dp1", "dp2:3"),
+        Some(u("598ee4ef-e5b5-5a7a-98f0-9d8bfdc4012c"))
+    );
+    assert_eq!(
+        lease(&other, "dp1", "dp2:3"),
+        Some(u("53a80c14-640c-5382-a81d-0239d36eba65"))
+    );
+    // The name is joined with `|`, so a field containing one has no lease id.
+    assert_eq!(lease(&org, "a|b", "c"), None);
+    assert_eq!(lease(&org, "a", "b|c"), None);
+    // Nor has a holder that is not a dp or a dp with a canonical shard.
+    for bad in ["DP2", "dp2:", ":3", "dp2:x", "dp2:1234567", "dp2:03", "a b"] {
+        assert_eq!(lease(&org, "dp1", bad), None, "{bad}");
+    }
 }
 
 #[test]

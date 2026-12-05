@@ -9,12 +9,15 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::balance_change::BalanceChangeRecord;
 use crate::money::MAX_JSON_INT;
 use crate::registry::{
     AdmissionPath, AdmitStatus, BillingBasis, CacheState, DedupeKind, Env, ErrorType, EventType,
     Meter, MeterUnit, Outcome, Product, Service, SigAlg, Tier, UsageStatus,
 };
-use crate::v3::{MAX_BILLED_ATTEMPTS, MAX_METERS, MAX_SCOPES};
+use crate::v3::{
+    TelemetryRecord, UsageRecord, MAX_BILLED_ATTEMPTS, MAX_METERS, MAX_RECORD_BYTES, MAX_SCOPES,
+};
 
 /// What a field is. There is deliberately no variant for free text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,52 +60,61 @@ impl Class {
     }
 }
 
-/// The characters a bounded string may use.
+/// The characters a bounded string may use. None allows a space or a character a URL needs
+/// beyond `:`, `/` and `@`, so a sentence or a query string never fits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharSet {
-    /// Printable ASCII without space (`!` to `~`).
-    Graphic,
+    /// A producer, key or provider-response identifier: `^[A-Za-z0-9][A-Za-z0-9._:-]*$`.
+    Ident,
+    /// A catalog id (model, provider): an `Ident` that may also use `/`, `@` and `+`.
+    CatalogId,
+    /// A routing key: lowercase hex, `-` and `:`.
+    PartitionKey,
     /// A dp: `^[a-z][a-z0-9-]{0,15}$`.
     Dp,
-    /// A lease holder: a dp, optionally `:<1-6 digits>`.
+    /// A lease holder: a dp, optionally `:<shard>`, a shard having no leading zero.
     Holder,
-    /// Standard base64.
+    /// Standard padded base64.
     Base64,
 }
 
 impl CharSet {
     fn pattern(self) -> &'static str {
         match self {
-            Self::Graphic => "^[!-~]+$",
+            Self::Ident => "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            Self::CatalogId => "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
+            Self::PartitionKey => "^[0-9a-f:-]+$",
             Self::Dp => "^[a-z][a-z0-9-]{0,15}$",
-            Self::Holder => "^[a-z][a-z0-9-]{0,15}(:[0-9]{1,6})?$",
-            Self::Base64 => "^[A-Za-z0-9+/]+={0,2}$",
+            Self::Holder => "^[a-z][a-z0-9-]{0,15}(:(0|[1-9][0-9]{0,5}))?$",
+            Self::Base64 => {
+                "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$"
+            }
         }
     }
 
     fn accepts(self, s: &str) -> bool {
         let b = s.as_bytes();
+        let ident = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b':' | b'-');
         match self {
-            Self::Graphic => b.iter().all(u8::is_ascii_graphic),
-            Self::Dp => {
-                (1..=16).contains(&b.len())
-                    && b[0].is_ascii_lowercase()
+            Self::Ident => b.first().is_some_and(u8::is_ascii_alphanumeric) && b.iter().all(ident),
+            Self::CatalogId => {
+                b.first().is_some_and(u8::is_ascii_alphanumeric)
                     && b.iter()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+                        .all(|c| ident(c) || matches!(c, b'/' | b'@' | b'+'))
             }
-            Self::Holder => {
-                let (dp, shard) = s.split_once(':').map_or((s, None), |(d, n)| (d, Some(n)));
-                Self::Dp.accepts(dp)
-                    && shard.is_none_or(|n| {
-                        (1..=6).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit())
-                    })
-            }
+            Self::PartitionKey => b
+                .iter()
+                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f' | b':' | b'-')),
+            Self::Dp => crate::ids::is_dp(s),
+            Self::Holder => crate::ids::holder_shard(s).is_some(),
             Self::Base64 => {
                 let body = s.trim_end_matches('=');
-                s.len() - body.len() <= 2
-                    && b.iter().all(|c| {
-                        c.is_ascii_alphanumeric() || *c == b'+' || *c == b'/' || *c == b'='
-                    })
+                b.len() & 3 == 0
+                    && b.len() - body.len() <= 2
+                    && !body.is_empty()
+                    && body
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
             }
         }
     }
@@ -177,11 +189,8 @@ const fn int(min: i64, max: i64) -> Ty {
     Ty::Int { min, max }
 }
 
-const fn graphic(max: usize) -> Ty {
-    Ty::Str {
-        max,
-        set: CharSet::Graphic,
-    }
+const fn string(max: usize, set: CharSet) -> Ty {
+    Ty::Str { max, set }
 }
 
 const U32: Ty = int(0, u32::MAX as i64);
@@ -209,8 +218,8 @@ const SERVICE_TIERS: &[&str] = &["default", "flex", "priority", "unknown"];
 
 const PRODUCER: &[Field] = &[
     f("service", Ty::Enum(Service::NAMES), Class::Enum),
-    f("instance_id", graphic(63), Class::Id),
-    f("incarnation", graphic(100), Class::Id),
+    f("instance_id", string(63, CharSet::Ident), Class::Id),
+    f("incarnation", string(100, CharSet::Ident), Class::Id),
     f("build", Ty::Hex(40), Class::Digest),
 ];
 
@@ -222,8 +231,12 @@ pub const HEADER: &[Field] = &[
     f("event_id", Ty::Uuid, Class::Id),
     f("env", Ty::Enum(Env::NAMES), Class::Enum),
     f("org_id", Ty::Uuid, Class::Id),
-    f("partition_key", graphic(80), Class::Id),
-    f("producer_host_id", graphic(64), Class::Id),
+    f(
+        "partition_key",
+        string(80, CharSet::PartitionKey),
+        Class::Id,
+    ),
+    f("producer_host_id", string(64, CharSet::Ident), Class::Id),
     obj("producer", PRODUCER),
     f("occurred_at", Ty::Ts, Class::Ts),
     f("emitted_at", Ty::Ts, Class::Ts),
@@ -281,7 +294,7 @@ const ADMISSION: &[Field] = &[
 ];
 
 const RECEIPT: &[Field] = &[
-    f("kid", graphic(32), Class::Id),
+    f("kid", string(32, CharSet::Ident), Class::Id),
     f("alg", Ty::Enum(SigAlg::NAMES), Class::Enum),
     f(
         "sig",
@@ -293,7 +306,7 @@ const RECEIPT: &[Field] = &[
     ),
     f("org_id", Ty::Uuid, Class::Id),
     f("key_id", Ty::Uuid, Class::Id),
-    f("host_id", graphic(64), Class::Id),
+    f("host_id", string(64, CharSet::Ident), Class::Id),
     f("key_epoch", SIGNED_SAFE, Class::Ver),
     f("issued_at", Ty::Ts, Class::Ts),
     f("exp", Ty::Ts, Class::Ts),
@@ -306,13 +319,13 @@ pub const USAGE: &[Field] = &[
     f("dedupe_kind", Ty::Enum(DedupeKind::NAMES), Class::Enum),
     f("dedupe_id", Ty::Uuid, Class::Id),
     n("inference_id", Ty::Uuid, Class::Id),
-    n("response_id", graphic(128), Class::Id),
+    n("response_id", string(128, CharSet::Ident), Class::Id),
     f("dp", DP, Class::Id),
     n("api_key_id", Ty::Uuid, Class::Id),
     n("workspace_id", Ty::Uuid, Class::Id),
     f("product", Ty::Enum(Product::NAMES), Class::Enum),
-    f("model_id", graphic(128), Class::Id),
-    n("provider_id", graphic(64), Class::Id),
+    f("model_id", string(128, CharSet::CatalogId), Class::Id),
+    n("provider_id", string(64, CharSet::CatalogId), Class::Id),
     n("service_tier", Ty::Enum(SERVICE_TIERS), Class::Enum),
     n("stop_reason", Ty::Enum(STOP_REASONS), Class::Enum),
     f("status", Ty::Enum(UsageStatus::NAMES), Class::Enum),
@@ -350,7 +363,7 @@ pub const TELEMETRY: &[Field] = &[
     n("api_key_id", Ty::Uuid, Class::Id),
     n("workspace_id", Ty::Uuid, Class::Id),
     n("product", Ty::Enum(Product::NAMES), Class::Enum),
-    n("model_id", graphic(128), Class::Id),
+    n("model_id", string(128, CharSet::CatalogId), Class::Id),
     f("admit_status", Ty::Enum(AdmitStatus::NAMES), Class::Enum),
     f("http_status", int(100, 599), Class::Count),
     f("error_type", Ty::Enum(ErrorType::NAMES), Class::Enum),
@@ -371,7 +384,7 @@ pub const TELEMETRY: &[Field] = &[
 ];
 
 const BC_SIG: &[Field] = &[
-    f("kid", graphic(32), Class::Id),
+    f("kid", string(32, CharSet::Ident), Class::Id),
     f("alg", Ty::Enum(SigAlg::NAMES), Class::Enum),
     f(
         "sig",
@@ -446,7 +459,7 @@ impl RecordKind {
 
 const UUID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 const TS_PATTERN: &str = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$";
-const DECIMAL_PATTERN: &str = "^-?(0|[1-9][0-9]*)$";
+const DECIMAL_PATTERN: &str = "^(0|-?[1-9][0-9]*)$";
 
 fn ty_schema(ty: &Ty) -> Value {
     match ty {
@@ -602,11 +615,12 @@ fn check_ty(ty: &Ty, v: &Value, path: &str) -> Result<(), String> {
 }
 
 fn check_object(fields: &[Field], map: &Map<String, Value>, path: &str) -> Result<(), String> {
-    if let Some(extra) = map
+    // The name of a field outside the manifest is sender-supplied, so it is not reported.
+    if map
         .keys()
-        .find(|k| !fields.iter().any(|f| f.name == k.as_str()))
+        .any(|k| !fields.iter().any(|f| f.name == k.as_str()))
     {
-        return Err(format!("{path}.{extra}: field not in the manifest"));
+        return Err(format!("{path}: field not in the manifest"));
     }
     for field in fields {
         let p = format!("{path}.{}", field.name);
@@ -621,7 +635,8 @@ fn check_object(fields: &[Field], map: &Map<String, Value>, path: &str) -> Resul
 
 /// Checks a serialized record against the manifest: the header and payload fields, their
 /// types, ranges, charsets and array sizes, the header `type` and `schema_version` for `kind`,
-/// and that no field outside the manifest is present. `Err` names the first offending path.
+/// and that no field outside the manifest is present. `Err` names the first offending path,
+/// never a value or a sender-supplied field name.
 pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
     let Value::Object(top) = record else {
         return Err("record: not an object".into());
@@ -640,4 +655,54 @@ pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
         return Err("header: type or schema_version does not match the record kind".into());
     }
     check_object(kind.payload(), payload, "payload")
+}
+
+/// A record decoded and checked against the manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Record {
+    Usage(Box<UsageRecord>),
+    Telemetry(Box<TelemetryRecord>),
+    BalanceChange(Box<BalanceChangeRecord>),
+}
+
+/// Why [`decode`] refused a record. Never carries record content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// Longer than [`MAX_RECORD_BYTES`].
+    TooLarge,
+    /// Not JSON.
+    Json,
+    /// The header `type` is missing, or has no payload manifest (`signature`).
+    Type,
+    /// Outside the manifest; the string is the first offending path.
+    Manifest(String),
+}
+
+/// The one strict decoder: size bound, JSON, the header `type` selecting the kind, then
+/// [`conforms`] (so the wrong `type` or `schema_version` for the kind, an out-of-charset
+/// string, a missing required field such as a balance-change `sig`, or an unknown field is
+/// refused), and only then the typed record.
+pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
+    if bytes.len() > MAX_RECORD_BYTES {
+        return Err(DecodeError::TooLarge);
+    }
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| DecodeError::Json)?;
+    let kind = match value["header"]["type"].as_str() {
+        Some("usage") => RecordKind::Usage,
+        Some("telemetry") => RecordKind::Telemetry,
+        Some("balance_change") => RecordKind::BalanceChange,
+        _ => return Err(DecodeError::Type),
+    };
+    conforms(kind, &value).map_err(DecodeError::Manifest)?;
+    // The manifest accepted it, so a typed failure here can only be a stricter type rule.
+    let typed = |_| DecodeError::Manifest("record".into());
+    Ok(match kind {
+        RecordKind::Usage => Record::Usage(Box::new(serde_json::from_value(value).map_err(typed)?)),
+        RecordKind::Telemetry => {
+            Record::Telemetry(Box::new(serde_json::from_value(value).map_err(typed)?))
+        }
+        RecordKind::BalanceChange => {
+            Record::BalanceChange(Box::new(serde_json::from_value(value).map_err(typed)?))
+        }
+    })
 }
