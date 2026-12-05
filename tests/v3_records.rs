@@ -407,6 +407,24 @@ fn decode_is_strict() {
 }
 
 #[test]
+fn an_odd_response_id_never_costs_the_record() {
+    for raw in ["resp=1", "a/b", "two words", &"x".repeat(129), ""] {
+        assert_eq!(manifest::normalize_response_id(raw), None, "{raw:?}");
+        let mut v = value(&usage());
+        v["payload"]["response_id"] = json!(raw);
+        let Ok(manifest::Record::Usage(rec)) = manifest::decode(&serde_json::to_vec(&v).unwrap())
+        else {
+            panic!("record refused for {raw:?}");
+        };
+        assert_eq!(rec.payload.response_id, None);
+    }
+    assert_eq!(
+        manifest::normalize_response_id("chatcmpl-abc123").as_deref(),
+        Some("chatcmpl-abc123")
+    );
+}
+
+#[test]
 fn schema_and_rust_agree_on_strings() {
     // JSON Schema cannot say "-0" is not a canonical decimal or that padding sits only at the
     // end of a base64 body; the patterns must, and so must the Rust check.

@@ -678,15 +678,31 @@ pub enum DecodeError {
     Manifest(String),
 }
 
+const RESPONSE_ID_MAX: usize = 128;
+
+/// A provider response id as the record carries it: `None` unless it fits the `response_id`
+/// field (1 to 128 bytes of the ident charset). Producers build the field with this; a cosmetic
+/// id never costs a usage record.
+pub fn normalize_response_id(raw: &str) -> Option<String> {
+    ((1..=RESPONSE_ID_MAX).contains(&raw.len()) && CharSet::Ident.accepts(raw))
+        .then(|| raw.to_owned())
+}
+
 /// The one strict decoder: size bound, JSON, the header `type` selecting the kind, then
 /// [`conforms`] (so the wrong `type` or `schema_version` for the kind, an out-of-charset
 /// string, a missing required field such as a balance-change `sig`, or an unknown field is
-/// refused), and only then the typed record.
+/// refused), and only then the typed record. The exception is a usage `response_id` outside
+/// its charset or length: it is cosmetic, so it is dropped (read as absent), not refused.
 pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(DecodeError::TooLarge);
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| DecodeError::Json)?;
+    let mut value: Value = serde_json::from_slice(bytes).map_err(|_| DecodeError::Json)?;
+    if let Some(Value::String(id)) = value.pointer("/payload/response_id") {
+        if normalize_response_id(id).is_none() {
+            value["payload"]["response_id"] = Value::Null;
+        }
+    }
     let kind = match value["header"]["type"].as_str() {
         Some("usage") => RecordKind::Usage,
         Some("telemetry") => RecordKind::Telemetry,
