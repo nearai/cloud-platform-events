@@ -363,6 +363,7 @@ pub const USAGE: &[Field] = &[
     ),
     f("catalog_version", SAFE, Class::Ver),
     f("gross_nano", SAFE, Class::Money),
+    n("provider_discount_bp", int(0, 10_000), Class::Count),
     obj("admission", ADMISSION),
     Field {
         name: "receipt",

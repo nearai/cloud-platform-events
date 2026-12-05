@@ -77,6 +77,7 @@ fn usage() -> UsageRecord {
             ],
             catalog_version: 7,
             gross_nano: 1_234_567,
+            provider_discount_bp: Some(2_500),
             admission: Admission {
                 path: AdmissionPath::Admitted,
                 tier: Tier::Headroom,
@@ -371,6 +372,33 @@ fn records_conform_to_the_manifest_and_nothing_else_does() {
         mutate(&|v| v["payload"]["requested_service_tier"] = json!("unknown"))
             .contains("requested_service_tier")
     );
+}
+
+#[test]
+fn provider_discount_is_optional_and_bounded() {
+    let mut v = value(&usage());
+    assert_eq!(v["payload"]["provider_discount_bp"], json!(2_500));
+    let check = |bp: Value| {
+        let mut w = value(&usage());
+        w["payload"]["provider_discount_bp"] = bp;
+        manifest::conforms(RecordKind::Usage, &w)
+    };
+    assert!(check(json!(10_000)).is_ok());
+    assert!(check(json!(0)).is_ok());
+    assert!(check(json!(null)).is_ok());
+    for bad in [json!(10_001), json!(-1), json!("2500"), json!(1.5)] {
+        let err = check(bad).unwrap_err();
+        assert!(err.contains("provider_discount_bp"), "{err}");
+    }
+    v["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("provider_discount_bp");
+    let Ok(manifest::Record::Usage(rec)) = manifest::decode(&serde_json::to_vec(&v).unwrap())
+    else {
+        panic!("record without provider_discount_bp refused");
+    };
+    assert_eq!(rec.payload.provider_discount_bp, None);
 }
 
 #[test]

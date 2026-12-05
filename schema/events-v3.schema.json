@@ -1418,6 +1418,19 @@
               "type": "string",
               "x-class": "enum"
             },
+            "provider_discount_bp": {
+              "anyOf": [
+                {
+                  "maximum": 10000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "count"
+            },
             "provider_id": {
               "anyOf": [
                 {

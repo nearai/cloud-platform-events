@@ -249,6 +249,12 @@ pub struct UsagePayload {
     pub catalog_version: i64,
     /// The producer's gross cost; the ledger recomputes it and its value wins.
     pub gross_nano: i64,
+    /// Discount the upstream provider granted, in basis points (0 to 10000); `None` is 0.
+    /// Only a record produced by the legacy worker carries it meaningfully: the ledger applies
+    /// it to those records alone, and a consumer ignores (and counts) a nonzero value on a
+    /// record from any other producer.
+    #[serde(default)]
+    pub provider_discount_bp: Option<u16>,
     pub admission: Admission,
     #[serde(default)]
     pub receipt: Option<Receipt>,
