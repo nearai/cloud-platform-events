@@ -10,6 +10,7 @@ macro_rules! wire_enum {
     ($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $var:ident = $s:literal),+ $(,)? }) => {
         $(#[$m])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[non_exhaustive]
         pub enum $name {
             $($(#[$vm])* #[serde(rename = $s)] $var),+
         }
@@ -200,6 +201,7 @@ wire_enum! {
 
 /// Where a ledger record came from (`src_kind` column).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SrcKind {
     Kafka = 1,
     Kinesis = 2,
@@ -238,6 +240,7 @@ impl SrcKind {
 
 /// Why the ledger rejected a record finally (`usage_rejected.reason_code`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReasonCode {
     TooOld = 1,
     TooNew = 2,
@@ -317,6 +320,7 @@ impl ScopeKind {
 
 /// Window of a scope counter, classified by `window_id` range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WindowKind {
     /// `0`: lifetime, balance, no window.
     Lifetime,

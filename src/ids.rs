@@ -153,6 +153,7 @@ pub fn lease_id(
 
 /// A scope name that cannot form a valid scope id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScopeIdError {
     /// A tag key outside `^[a-z0-9_.-]{1,64}$`.
     TagKey,

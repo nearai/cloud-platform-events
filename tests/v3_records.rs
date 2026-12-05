@@ -273,8 +273,8 @@ fn balance_change_signs_sorted_bytes_that_survive_added_fields() {
     // Absent optionals are omitted, not null: a field added later cannot change old bytes.
     assert!(!canonical.contains("null"));
 
-    // The bytes derive from the JSON as received: a verifier that does not know a new optional
-    // field still signs over it, and a null spelling of an absent field signs the same.
+    // The bytes derive from the JSON as received (a field this version does not know still
+    // counts; decode refuses such a record, so consumers upgrade before producers), and a null spelling of an absent field signs the same.
     let mut future = value(&record);
     future["payload"]["epoch_note"] = json!(7);
     assert_ne!(
@@ -403,6 +403,28 @@ fn decode_is_strict() {
     assert_eq!(
         manifest::decode(&vec![b' '; MAX_RECORD_BYTES + 1]),
         Err(manifest::DecodeError::TooLarge)
+    );
+}
+
+#[test]
+fn a_repeated_object_key_is_refused_at_any_depth() {
+    let bc = serde_json::to_string(&balance_change()).unwrap();
+    assert!(manifest::decode(bc.as_bytes()).is_ok());
+    // A second "ver" before the real one, at the payload level and at the top level.
+    let dup_payload = bc.replacen("\"payload\":{", "\"payload\":{\"ver\":999,", 1);
+    assert_eq!(
+        manifest::decode(dup_payload.as_bytes()),
+        Err(manifest::DecodeError::Json)
+    );
+    let dup_top = bc.replacen('{', "{\"header\":{},", 1);
+    assert_eq!(
+        manifest::decode(dup_top.as_bytes()),
+        Err(manifest::DecodeError::Json)
+    );
+    let dup_nested = bc.replacen("\"header\":{", "\"header\":{\"type\":\"usage\",", 1);
+    assert_eq!(
+        manifest::decode(dup_nested.as_bytes()),
+        Err(manifest::DecodeError::Json)
     );
 }
 

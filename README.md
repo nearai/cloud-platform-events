@@ -23,6 +23,11 @@ Shared Rust types for usage reports and versioned message envelopes.
   the JSON Schema generated from it, committed as `schema/events-v3.schema.json`. A test
   regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it.
 
+Rollout rule: upgrade consumers (verifiers) before producers. A reader refuses any field it
+does not know, so a record with a newer field fails to decode on an older consumer. Decoding
+also refuses a JSON object that repeats a key at any depth. `Uuid` is re-exported from the
+`uuid` crate; a `uuid` major bump is a breaking change here.
+
 The usage `schema_version` (3) is unrelated to the crate semver. Consumers (ledger, release,
 archive) deploy before producers emit v3 records. Golden vectors and wire fixtures are in
 `tests/ids_money.rs`, `tests/v3_records.rs` and `tests/fixtures/`.

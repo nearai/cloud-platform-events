@@ -339,6 +339,7 @@ pub fn scopes_for(org_id: &Uuid, api_key_id: Option<&Uuid>, occurred_at: Ts) -> 
 
 /// SNS topic a usage event publishes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Topic {
     Usage,
     UsagePriority,
@@ -355,6 +356,7 @@ pub fn topic_for(admission: &Admission) -> Topic {
 
 /// Where a scope's counters for an event live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cell {
     /// The scope's own (home) row.
     Home,

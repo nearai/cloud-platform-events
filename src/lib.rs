@@ -9,6 +9,12 @@
 //! [`v3`], [`balance_change`] and [`manifest`]. Its crate semver is unrelated to its usage
 //! `schema_version` (3).
 
+//!
+//! Rollout rule: upgrade consumers (verifiers) before producers. A reader refuses any field it
+//! does not know, so a record carrying a newer field fails to decode on an older consumer.
+//! Decoding also refuses a JSON object that repeats a key. [`Uuid`] is re-exported from the
+//! `uuid` crate, so a `uuid` major bump is a breaking change here.
+
 pub mod balance_change;
 mod envelope;
 pub mod ids;

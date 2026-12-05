@@ -424,6 +424,7 @@ pub const BALANCE_CHANGE: &[Field] = &[
 
 /// The record kinds that have a payload manifest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecordKind {
     Usage,
     Telemetry,
@@ -657,8 +658,78 @@ pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
     check_object(kind.payload(), payload, "payload")
 }
 
+/// Parses JSON, refusing any object that repeats a key at any depth. A plain parse keeps the
+/// last duplicate, so two readers that disagree on which one wins would see different records
+/// under the same signature.
+fn parse_strict(bytes: &[u8]) -> Option<Value> {
+    use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
+    use std::fmt;
+
+    struct Strict;
+    impl<'de> DeserializeSeed<'de> for Strict {
+        type Value = Value;
+        fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+            d.deserialize_any(StrictVisitor)
+        }
+    }
+    struct StrictVisitor;
+    impl<'de> Visitor<'de> for StrictVisitor {
+        type Value = Value;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("JSON without duplicate keys")
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+            Ok(Value::Bool(v))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+            Ok(v.into())
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+            Ok(v.into())
+        }
+        fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+            Ok(serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+            Ok(Value::String(v.to_owned()))
+        }
+        fn visit_string<E>(self, v: String) -> Result<Value, E> {
+            Ok(Value::String(v))
+        }
+        fn visit_unit<E>(self) -> Result<Value, E> {
+            Ok(Value::Null)
+        }
+        fn visit_none<E>(self) -> Result<Value, E> {
+            Ok(Value::Null)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+            let mut items = Vec::new();
+            while let Some(v) = seq.next_element_seed(Strict)? {
+                items.push(v);
+            }
+            Ok(Value::Array(items))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+            let mut out = serde_json::Map::new();
+            while let Some(k) = map.next_key::<String>()? {
+                let v = map.next_value_seed(Strict)?;
+                if out.insert(k, v).is_some() {
+                    return Err(A::Error::custom("duplicate key"));
+                }
+            }
+            Ok(Value::Object(out))
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let v = Strict.deserialize(&mut de).ok()?;
+    de.end().ok()?;
+    Some(v)
+}
+
 /// A record decoded and checked against the manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Record {
     Usage(Box<UsageRecord>),
     Telemetry(Box<TelemetryRecord>),
@@ -667,10 +738,11 @@ pub enum Record {
 
 /// Why [`decode`] refused a record. Never carries record content.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DecodeError {
     /// Longer than [`MAX_RECORD_BYTES`].
     TooLarge,
-    /// Not JSON.
+    /// Not JSON, or an object repeats a key.
     Json,
     /// The header `type` is missing, or has no payload manifest (`signature`).
     Type,
@@ -688,7 +760,7 @@ pub fn normalize_response_id(raw: &str) -> Option<String> {
         .then(|| raw.to_owned())
 }
 
-/// The one strict decoder: size bound, JSON, the header `type` selecting the kind, then
+/// The one strict decoder: size bound, JSON (a repeated object key is refused), the header `type` selecting the kind, then
 /// [`conforms`] (so the wrong `type` or `schema_version` for the kind, an out-of-charset
 /// string, a missing required field such as a balance-change `sig`, or an unknown field is
 /// refused), and only then the typed record. The exception is a usage `response_id` outside
@@ -697,7 +769,7 @@ pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(DecodeError::TooLarge);
     }
-    let mut value: Value = serde_json::from_slice(bytes).map_err(|_| DecodeError::Json)?;
+    let mut value = parse_strict(bytes).ok_or(DecodeError::Json)?;
     if let Some(Value::String(id)) = value.pointer("/payload/response_id") {
         if normalize_response_id(id).is_none() {
             value["payload"]["response_id"] = Value::Null;

@@ -109,11 +109,16 @@ impl BalanceChangeRecord {
     }
 }
 
-/// The signed form of a `balance_change` record, computed from the JSON as received so that a
-/// field this version does not know still counts. The record with `payload.sig` removed and
+/// The signed form of a `balance_change` record, computed from the JSON as received. The record with `payload.sig` removed and
 /// every `null` member omitted (a null optional and an absent one sign the same), as compact
 /// JSON with object keys sorted bytewise at every level. Values are integers, strings and
 /// booleans only, so this is also the RFC 8785 form. `None` if `record` is not an object.
+///
+/// This function signs over whatever fields the JSON has, but [`crate::manifest::decode`] and
+/// [`crate::manifest::conforms`] refuse a field this version does not know, so a verifier built
+/// on this crate cannot verify a record from a newer producer. Upgrade consumers (verifiers)
+/// before producers. Pass bytes that [`crate::manifest::decode`] accepted, since it also refuses
+/// duplicate keys.
 pub fn canonical_bytes_of(record: &Value) -> Option<Vec<u8>> {
     fn write(v: &Value, out: &mut String) {
         match v {
