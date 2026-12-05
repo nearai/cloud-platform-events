@@ -17,8 +17,8 @@ Shared Rust types for usage reports and versioned message envelopes.
   and the `window_id` ranges with `window_kinds`.
 - `v3`: the usage and telemetry records (`header` + `payload`), the `admission` object, and the
   shared functions `scopes_for`, `topic_for`, `cell_for` and `usage_partition_key`.
-- `balance_change`: the signed change record and `canonical_bytes`, the exact bytes the
-  publisher signs (money fields are decimal strings).
+- `balance_change`: the signed change record and `canonical_bytes`, the canonical bytes
+  that are signed (money fields are decimal strings).
 - `manifest`: the field allow-list (every field has a class; there is no free-text class) and
   the JSON Schema generated from it, committed as `schema/events-v3.schema.json`. A test
   regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it.
@@ -28,8 +28,8 @@ does not know, so a record with a newer field fails to decode on an older consum
 also refuses a JSON object that repeats a key at any depth. `Uuid` is re-exported from the
 `uuid` crate; a `uuid` major bump is a breaking change here.
 
-The usage `schema_version` (3) is unrelated to the crate semver. Consumers (ledger, release,
-archive) deploy before producers emit v3 records. Golden vectors and wire fixtures are in
+The usage `schema_version` (3) is unrelated to the crate semver. Deploy consumers before
+producers emit v3 records. Golden vectors and wire fixtures are in
 `tests/ids_money.rs`, `tests/v3_records.rs` and `tests/fixtures/`.
 
 ## Versions
@@ -39,17 +39,14 @@ archive) deploy before producers emit v3 records. Golden vectors and wire fixtur
   optional chat completion fields. It is read as `ParsedMessage::UsageV2`. The producer `cloud-api`
   writes it.
 - `parse_message` reads versions 1 and 2. Any other version is `ParsedMessage::UnknownVersion`.
+- Usage version 3 is a separate schema (see above) read with `manifest::decode`; it is strict, unlike the tolerant version 1 and 2 reader.
 - Adding a `ParsedMessage` variant breaks exhaustive matches in callers, which is why this is a
   major release (3.0.0).
 
 ## Compatibility
 
-Crate 3.0.0 changes the Rust API: `CURRENT_USAGE_VERSION` is 2, `ParsedMessage` has a new
-`UsageV2` variant (so exhaustive matches must handle it), `Producer` has a new `CloudApi`
-variant, and `EncodeError` has a new `InvalidField` variant. Version 1 wire bytes, the version 1
-types and the version 1 reader are unchanged; a version 1 message still reads as
-`ParsedMessage::Usage`. A reader that only knows version 1 reports a version 2 message as
-`UnknownVersion`.
+- 2026-12-02, 3.0.0: `ParsedMessage` gained `UsageV2` and `Producer` gained `CloudApi`, so exhaustive matches must handle them. Version 1 wire bytes and types are unchanged.
+- 2026-12-05, 3.1.0 and 3.2.0: additive; the v3 identifier, money, registry, record and manifest modules.
 
 The reader checks shape and identifiers, not numeric ranges; the consumer owns range checks.
 
@@ -58,8 +55,3 @@ is malformed, repeats a `(chat_id, signing_algo)` pair or exceeds the limit of 8
 and reports the number dropped as `UsageEnvelopeV2::signatures_dropped`. Encoding refuses an invalid
 list, so a producer must drop a signature it cannot validate before encoding; billing must never
 depend on a signature.
-
-## Validation
-
-Run `cargo test` for round-trip, reader, and duration checks, and
-`cargo clippy --all-targets -- -D warnings` for lint validation.
