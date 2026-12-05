@@ -7,6 +7,10 @@ license-file = "LICENSE"
 repository = "https://github.com/nearai/cloud-platform-events"
 publish = false
 
+[features]
+# Embeds the admit contract fixtures (`admit::fixtures`) for consumers that test against them.
+fixtures = []
+
 [dependencies]
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }

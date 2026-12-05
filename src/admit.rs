@@ -13,12 +13,43 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::ids::MAX_ATTEMPT;
 use crate::registry::{Meter, Product, Tier};
 use crate::usage::ServedProviderType;
 use crate::usage_v2::RequestedServiceTier;
 use crate::v3::{Id, Receipt, ScopeRef};
+
+/// Largest request body the server accepts, in bytes.
+pub const MAX_BODY_BYTES: usize = 4096;
+/// Longest model name, in bytes.
+pub const MAX_MODEL_LEN: usize = 128;
+/// Longest `holder_hint`, in bytes.
+pub const MAX_HOLDER_HINT_LEN: usize = 128;
+/// Longest product name, in bytes.
+pub const MAX_PRODUCT_LEN: usize = 64;
+/// Longest `key_credential`, in bytes.
+pub const MAX_KEY_CREDENTIAL_LEN: usize = 256;
+/// Longest `incarnation`, in bytes.
+pub const MAX_INCARNATION_LEN: usize = 100;
+/// Longest instance id inside an `incarnation`, in bytes.
+pub const MAX_INSTANCE_ID_LEN: usize = 63;
+
+/// Whether `s` is `<instance_id>:<boot_uuid>`: an instance id of at most
+/// [`MAX_INSTANCE_ID_LEN`] bytes (`^[A-Za-z0-9][A-Za-z0-9._:-]*$`), a colon, and a lowercase
+/// hyphenated UUID, at most [`MAX_INCARNATION_LEN`] bytes in all.
+pub fn is_incarnation(s: &str) -> bool {
+    let Some((instance, boot)) = s.rsplit_once(':') else {
+        return false;
+    };
+    let mut chars = instance.chars();
+    s.len() <= MAX_INCARNATION_LEN
+        && instance.len() <= MAX_INSTANCE_ID_LEN
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+        && Uuid::parse_str(boot).is_ok_and(|u| u.to_string() == boot)
+}
 
 /// Capabilities the caller declares.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +77,11 @@ pub struct AdmitRequest {
     pub max_tokens: Option<u32>,
     #[serde(default)]
     pub holder_hint: Option<String>,
+    /// The caller's estimate of the tokens the request needs from the model's context window,
+    /// computed as the caller sees the request. `admit` uses it to decide whether the request
+    /// needs a long-context tier the organization may not use. Absent means no such check.
+    #[serde(default)]
+    pub input_tokens_est: Option<u64>,
     #[serde(default)]
     pub capabilities: Capabilities,
 }
@@ -60,9 +96,21 @@ impl fmt::Debug for AdmitRequest {
 }
 
 impl AdmitRequest {
-    /// Whether the attempt number is within the wire bound.
+    /// Whether the request is within the wire limits the server enforces: the attempt number,
+    /// the incarnation format, a non-empty model of at most [`MAX_MODEL_LEN`] bytes, a
+    /// credential of 1 to [`MAX_KEY_CREDENTIAL_LEN`] bytes, a `holder_hint` of at most
+    /// [`MAX_HOLDER_HINT_LEN`] bytes, and a serialized body of at most [`MAX_BODY_BYTES`].
     pub fn is_valid(&self) -> bool {
         self.attempt <= MAX_ATTEMPT
+            && is_incarnation(&self.incarnation)
+            && (1..=MAX_MODEL_LEN).contains(&self.model.len())
+            && (1..=MAX_KEY_CREDENTIAL_LEN).contains(&self.key_credential.len())
+            && self.product.as_str().len() <= MAX_PRODUCT_LEN
+            && self
+                .holder_hint
+                .as_ref()
+                .is_none_or(|h| h.len() <= MAX_HOLDER_HINT_LEN)
+            && serde_json::to_vec(self).is_ok_and(|b| b.len() <= MAX_BODY_BYTES)
     }
 }
 
@@ -84,9 +132,19 @@ pub enum Status {
     Dup,
 }
 
+/// Who the request belongs to, for the caller's usage owner, signature owner and spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    pub workspace_id: Id,
+    pub created_by_user_id: Id,
+}
+
 /// What dispatch needs besides the route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dispatch {
+    /// The priority to send upstream; 0 when the key has none.
+    #[serde(default)]
+    pub request_priority: i32,
     /// The output cap to send upstream, when the request named none or a larger one.
     #[serde(default)]
     pub max_tokens_inject: Option<u32>,
@@ -167,6 +225,7 @@ pub struct AdmitAllowed {
     pub tier: Tier,
     pub org_id: Id,
     pub api_key_id: Id,
+    pub identity: Identity,
     #[serde(default)]
     pub dispatch: Dispatch,
     pub admission: AdmissionGrant,
@@ -191,6 +250,7 @@ struct AdmitAllowedWire {
     tier: Tier,
     org_id: Id,
     api_key_id: Id,
+    identity: Identity,
     #[serde(default)]
     dispatch: Dispatch,
     admission: AdmissionGrant,
@@ -226,6 +286,7 @@ impl TryFrom<AdmitAllowedWire> for AdmitAllowed {
             tier: w.tier,
             org_id: w.org_id,
             api_key_id: w.api_key_id,
+            identity: w.identity,
             dispatch: w.dispatch,
             admission: w.admission,
             route,
@@ -275,11 +336,14 @@ pub enum ErrorCode {
     ModelNotFound,
     /// The model is known and allowed, but no candidate is routable.
     NoRoute,
+    /// The request needs more context than the model allows for this organization
+    /// ([`AdmitDenied::context_limit`] names the limit).
+    ContextLengthExceeded,
 }
 
 impl ErrorCode {
     /// Every code.
-    pub const ALL: [ErrorCode; 18] = [
+    pub const ALL: [ErrorCode; 19] = [
         Self::InvalidKey,
         Self::KeyRevoked,
         Self::Inactive,
@@ -298,6 +362,7 @@ impl ErrorCode {
         Self::ModelNotAllowed,
         Self::ModelNotFound,
         Self::NoRoute,
+        Self::ContextLengthExceeded,
     ];
 
     /// The HTTP status of a denial with this code.
@@ -310,7 +375,34 @@ impl ErrorCode {
             Self::RequestIdReused | Self::AttemptReused | Self::RequestIdConflict => 409,
             Self::RateLimited | Self::ConcurrencyLimited => 429,
             Self::AdmissionRebuilding | Self::AdmissionUnavailable | Self::NoRoute => 503,
-            Self::InvalidRequest => 400,
+            Self::InvalidRequest | Self::ContextLengthExceeded => 400,
+        }
+    }
+
+    /// The fixed text of a denial with this code: no value is ever interpolated.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::InvalidKey => "The API key is not valid.",
+            Self::KeyRevoked => "The API key was revoked.",
+            Self::Inactive => "The API key, workspace or organization is not active.",
+            Self::BudgetExhausted => "The budget is exhausted.",
+            Self::Debt => "The organization is in debt.",
+            Self::LimitZero => "No spending limit is available.",
+            Self::InsufficientBudget => "The remaining budget does not cover this request.",
+            Self::RequestIdReused => "The request id was already used.",
+            Self::AttemptReused => "The attempt number was already used.",
+            Self::RequestIdConflict => "The request id conflicts with an earlier request.",
+            Self::RateLimited => "The rate limit is reached.",
+            Self::ConcurrencyLimited => "The concurrency limit is reached.",
+            Self::AdmissionRebuilding => "Admission is rebuilding for this organization.",
+            Self::AdmissionUnavailable => "Admission is unavailable.",
+            Self::InvalidRequest => "The request is not valid.",
+            Self::ModelNotAllowed => "The model is not allowed for this key or organization.",
+            Self::ModelNotFound => "The model is not known.",
+            Self::NoRoute => "No provider can serve the model right now.",
+            Self::ContextLengthExceeded => {
+                "The request needs more context than the model allows for this organization."
+            }
         }
     }
 
@@ -359,5 +451,115 @@ pub struct AdmitDenied {
     pub reason: Option<DenialReason>,
     #[serde(default)]
     pub retry_after_ms: Option<u64>,
-    pub request_id: Id,
+    /// With `context_length_exceeded`: the context, in tokens, the organization may use.
+    #[serde(default)]
+    pub context_limit: Option<u32>,
+    /// The request's id; absent when the body could not be read far enough to have one.
+    #[serde(default)]
+    pub request_id: Option<Id>,
+}
+
+/// The contract fixtures: one JSON body per wire shape and per denial code, the same files the
+/// tests of this crate check. A consumer enables the `fixtures` feature in its tests to check
+/// its own output against them.
+#[cfg(feature = "fixtures")]
+pub mod fixtures {
+    use super::ErrorCode;
+
+    /// An [`AdmitRequest`](super::AdmitRequest).
+    pub const REQUEST: &str = include_str!("../tests/fixtures/admit/request.json");
+
+    /// An [`AdmitAllowed`](super::AdmitAllowed) body, by name: `allow`, `allow_dup`,
+    /// `allow_degraded`.
+    pub const ALLOWED: &[(&str, &str)] = &[
+        ("allow", include_str!("../tests/fixtures/admit/allow.json")),
+        (
+            "allow_dup",
+            include_str!("../tests/fixtures/admit/allow_dup.json"),
+        ),
+        (
+            "allow_degraded",
+            include_str!("../tests/fixtures/admit/allow_degraded.json"),
+        ),
+    ];
+
+    /// An [`AdmitDenied`](super::AdmitDenied) body for every [`ErrorCode`].
+    pub const DENIED: &[(ErrorCode, &str)] = &[
+        (
+            ErrorCode::AdmissionRebuilding,
+            include_str!("../tests/fixtures/admit/denied_admission_rebuilding.json"),
+        ),
+        (
+            ErrorCode::AdmissionUnavailable,
+            include_str!("../tests/fixtures/admit/denied_admission_unavailable.json"),
+        ),
+        (
+            ErrorCode::AttemptReused,
+            include_str!("../tests/fixtures/admit/denied_attempt_reused.json"),
+        ),
+        (
+            ErrorCode::BudgetExhausted,
+            include_str!("../tests/fixtures/admit/denied_budget_exhausted.json"),
+        ),
+        (
+            ErrorCode::ConcurrencyLimited,
+            include_str!("../tests/fixtures/admit/denied_concurrency_limited.json"),
+        ),
+        (
+            ErrorCode::ContextLengthExceeded,
+            include_str!("../tests/fixtures/admit/denied_context_length_exceeded.json"),
+        ),
+        (
+            ErrorCode::Debt,
+            include_str!("../tests/fixtures/admit/denied_debt.json"),
+        ),
+        (
+            ErrorCode::Inactive,
+            include_str!("../tests/fixtures/admit/denied_inactive.json"),
+        ),
+        (
+            ErrorCode::InsufficientBudget,
+            include_str!("../tests/fixtures/admit/denied_insufficient_budget.json"),
+        ),
+        (
+            ErrorCode::InvalidKey,
+            include_str!("../tests/fixtures/admit/denied_invalid_key.json"),
+        ),
+        (
+            ErrorCode::InvalidRequest,
+            include_str!("../tests/fixtures/admit/denied_invalid_request.json"),
+        ),
+        (
+            ErrorCode::KeyRevoked,
+            include_str!("../tests/fixtures/admit/denied_key_revoked.json"),
+        ),
+        (
+            ErrorCode::LimitZero,
+            include_str!("../tests/fixtures/admit/denied_limit_zero.json"),
+        ),
+        (
+            ErrorCode::ModelNotAllowed,
+            include_str!("../tests/fixtures/admit/denied_model_not_allowed.json"),
+        ),
+        (
+            ErrorCode::ModelNotFound,
+            include_str!("../tests/fixtures/admit/denied_model_not_found.json"),
+        ),
+        (
+            ErrorCode::NoRoute,
+            include_str!("../tests/fixtures/admit/denied_no_route.json"),
+        ),
+        (
+            ErrorCode::RateLimited,
+            include_str!("../tests/fixtures/admit/denied_rate_limited.json"),
+        ),
+        (
+            ErrorCode::RequestIdConflict,
+            include_str!("../tests/fixtures/admit/denied_request_id_conflict.json"),
+        ),
+        (
+            ErrorCode::RequestIdReused,
+            include_str!("../tests/fixtures/admit/denied_request_id_reused.json"),
+        ),
+    ];
 }

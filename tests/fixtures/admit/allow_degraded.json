@@ -1,0 +1,90 @@
+{
+  "decision": "degraded_allow",
+  "status": "ok",
+  "tier": "unmetered",
+  "org_id": "11111111-2222-4333-8444-555555555555",
+  "api_key_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+  "identity": {
+    "workspace_id": "22222222-3333-4444-8555-666666666666",
+    "created_by_user_id": "33333333-4444-4555-8666-777777777777"
+  },
+  "dispatch": {
+    "request_priority": 0,
+    "max_tokens_inject": null,
+    "service_tier": null
+  },
+  "admission": {
+    "est_micro": 2000,
+    "est_tokens": 1500,
+    "prices": [
+      [
+        {
+          "meter": "input_tokens",
+          "price_per_m_nano": 270000000
+        },
+        {
+          "meter": "output_tokens",
+          "price_per_m_nano": 1100000000
+        }
+      ],
+      [
+        {
+          "meter": "input_tokens",
+          "price_per_m_nano": 300000000
+        },
+        {
+          "meter": "output_tokens",
+          "price_per_m_nano": 1200000000
+        }
+      ]
+    ],
+    "dp": "dp1",
+    "scopes": [
+      {
+        "kind": 0,
+        "id": "11111111-2222-4333-8444-555555555555",
+        "window_id": 0
+      },
+      {
+        "kind": 1,
+        "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "window_id": 20261205
+      },
+      {
+        "kind": 1,
+        "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "window_id": 202612
+      }
+    ],
+    "holder": null
+  },
+  "route": [
+    {
+      "provider_id": "p1",
+      "provider_type": "vllm",
+      "upstream_model": "example/model-a",
+      "endpoint_ref": "fleet-a",
+      "limits": {
+        "max_tokens": 8192,
+        "timeout_ms": null
+      },
+      "price_idx": 0,
+      "attested": true
+    },
+    {
+      "provider_id": "p2",
+      "provider_type": "tinfoil",
+      "upstream_model": "example-model-a",
+      "endpoint_ref": "fleet-b",
+      "limits": {
+        "max_tokens": null,
+        "timeout_ms": 60000
+      },
+      "price_idx": 1,
+      "attested": true
+    }
+  ],
+  "catalog_version": 12,
+  "receipt": null,
+  "request_id": "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b"
+}
