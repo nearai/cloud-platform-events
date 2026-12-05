@@ -1,0 +1,1671 @@
+{
+  "$defs": {
+    "balance_change_record": {
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "additionalProperties": false,
+          "properties": {
+            "emitted_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "env": {
+              "enum": [
+                "prod",
+                "staging",
+                "dev"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "occurred_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "org_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "partition_key": {
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[0-9a-f:-]+$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "producer": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "maxLength": 40,
+                  "minLength": 40,
+                  "pattern": "^[0-9a-f]{40}$",
+                  "type": "string",
+                  "x-class": "digest"
+                },
+                "incarnation": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "instance_id": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "service": {
+                  "enum": [
+                    "cloud_api",
+                    "gateway",
+                    "inference_proxy",
+                    "cp_service",
+                    "legacy_worker"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                }
+              },
+              "required": [
+                "service",
+                "instance_id",
+                "incarnation",
+                "build"
+              ],
+              "type": "object"
+            },
+            "producer_host_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "residency": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9-]{0,15}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "schema_version": {
+              "const": 1,
+              "x-class": "ver"
+            },
+            "trace_id": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 32,
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "type": {
+              "const": "balance_change",
+              "x-class": "enum"
+            }
+          },
+          "required": [
+            "type",
+            "schema_version",
+            "env",
+            "org_id",
+            "partition_key",
+            "producer_host_id",
+            "producer",
+            "occurred_at",
+            "emitted_at"
+          ],
+          "type": "object"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "applied_micro": {
+              "maxLength": 20,
+              "minLength": 1,
+              "pattern": "^(0|-?[1-9][0-9]*)$",
+              "type": "string",
+              "x-class": "money"
+            },
+            "cfg": {
+              "type": "boolean",
+              "x-class": "enum"
+            },
+            "deleted": {
+              "type": "boolean",
+              "x-class": "enum"
+            },
+            "dp": {
+              "maxLength": 16,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]{0,15}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "epoch": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "ver"
+            },
+            "parked_micro": {
+              "maxLength": 20,
+              "minLength": 1,
+              "pattern": "^(0|-?[1-9][0-9]*)$",
+              "type": "string",
+              "x-class": "money"
+            },
+            "remaining_nano": {
+              "maxLength": 20,
+              "minLength": 1,
+              "pattern": "^(0|-?[1-9][0-9]*)$",
+              "type": "string",
+              "x-class": "money"
+            },
+            "risk_class": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "enum"
+            },
+            "scope_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "scope_kind": {
+              "maximum": 32767,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "enum"
+            },
+            "sig": {
+              "additionalProperties": false,
+              "properties": {
+                "alg": {
+                  "enum": [
+                    "ed25519"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                },
+                "kid": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "sig": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$",
+                  "type": "string",
+                  "x-class": "digest"
+                }
+              },
+              "required": [
+                "kid",
+                "alg",
+                "sig"
+              ],
+              "type": "object"
+            },
+            "stop_reason": {
+              "anyOf": [
+                {
+                  "maximum": 4,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
+            "threshold_nano": {
+              "maxLength": 20,
+              "minLength": 1,
+              "pattern": "^(0|-?[1-9][0-9]*)$",
+              "type": "string",
+              "x-class": "money"
+            },
+            "tier": {
+              "maximum": 2,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "enum"
+            },
+            "ver": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "ver"
+            },
+            "verdict": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "enum"
+            },
+            "window_id": {
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer",
+              "x-class": "id"
+            },
+            "x_nano": {
+              "maxLength": 20,
+              "minLength": 1,
+              "pattern": "^(0|-?[1-9][0-9]*)$",
+              "type": "string",
+              "x-class": "money"
+            }
+          },
+          "required": [
+            "dp",
+            "scope_kind",
+            "scope_id",
+            "window_id",
+            "ver",
+            "risk_class",
+            "verdict",
+            "tier",
+            "epoch",
+            "remaining_nano",
+            "applied_micro",
+            "parked_micro",
+            "x_nano",
+            "threshold_nano",
+            "cfg",
+            "deleted",
+            "sig"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "header",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "signature_record": {
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "additionalProperties": false,
+          "properties": {
+            "emitted_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "env": {
+              "enum": [
+                "prod",
+                "staging",
+                "dev"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "occurred_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "org_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "partition_key": {
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[0-9a-f:-]+$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "producer": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "maxLength": 40,
+                  "minLength": 40,
+                  "pattern": "^[0-9a-f]{40}$",
+                  "type": "string",
+                  "x-class": "digest"
+                },
+                "incarnation": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "instance_id": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "service": {
+                  "enum": [
+                    "cloud_api",
+                    "gateway",
+                    "inference_proxy",
+                    "cp_service",
+                    "legacy_worker"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                }
+              },
+              "required": [
+                "service",
+                "instance_id",
+                "incarnation",
+                "build"
+              ],
+              "type": "object"
+            },
+            "producer_host_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "residency": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9-]{0,15}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "schema_version": {
+              "const": 1,
+              "x-class": "ver"
+            },
+            "trace_id": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 32,
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "type": {
+              "const": "signature",
+              "x-class": "enum"
+            }
+          },
+          "required": [
+            "type",
+            "schema_version",
+            "env",
+            "org_id",
+            "partition_key",
+            "producer_host_id",
+            "producer",
+            "occurred_at",
+            "emitted_at"
+          ],
+          "type": "object"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "alg": {
+              "enum": [
+                "ecdsa",
+                "ed25519"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "attempt": {
+              "maximum": 32767,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "count"
+            },
+            "chat_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "created_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "request_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "signature": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9+/=._:@-]+$",
+              "type": "string",
+              "x-class": "digest"
+            },
+            "signature_kind": {
+              "maxLength": 16,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string",
+              "x-class": "enum"
+            },
+            "signing_address": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9+/=._:@-]+$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "text": {
+              "maxLength": 320,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
+              "type": "string",
+              "x-class": "digest"
+            }
+          },
+          "required": [
+            "request_id",
+            "attempt",
+            "alg",
+            "chat_id",
+            "text",
+            "signature",
+            "signing_address",
+            "signature_kind",
+            "created_at"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "header",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "telemetry_record": {
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "additionalProperties": false,
+          "properties": {
+            "emitted_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "env": {
+              "enum": [
+                "prod",
+                "staging",
+                "dev"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "occurred_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "org_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "partition_key": {
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[0-9a-f:-]+$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "producer": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "maxLength": 40,
+                  "minLength": 40,
+                  "pattern": "^[0-9a-f]{40}$",
+                  "type": "string",
+                  "x-class": "digest"
+                },
+                "incarnation": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "instance_id": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "service": {
+                  "enum": [
+                    "cloud_api",
+                    "gateway",
+                    "inference_proxy",
+                    "cp_service",
+                    "legacy_worker"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                }
+              },
+              "required": [
+                "service",
+                "instance_id",
+                "incarnation",
+                "build"
+              ],
+              "type": "object"
+            },
+            "producer_host_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "residency": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9-]{0,15}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "schema_version": {
+              "const": 1,
+              "x-class": "ver"
+            },
+            "trace_id": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 32,
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "type": {
+              "const": "telemetry",
+              "x-class": "enum"
+            }
+          },
+          "required": [
+            "type",
+            "schema_version",
+            "env",
+            "org_id",
+            "partition_key",
+            "producer_host_id",
+            "producer",
+            "occurred_at",
+            "emitted_at"
+          ],
+          "type": "object"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "admit_status": {
+              "enum": [
+                "ok",
+                "dup",
+                "closed",
+                "stop",
+                "insufficient",
+                "rate",
+                "concurrency",
+                "reused",
+                "conflict",
+                "not_reached",
+                "cp_unavailable",
+                "degraded"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "api_key_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "minLength": 36,
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "attempt": {
+              "anyOf": [
+                {
+                  "maximum": 32767,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "count"
+            },
+            "cache": {
+              "enum": [
+                "hit",
+                "miss",
+                "none"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "dp": {
+              "maxLength": 16,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]{0,15}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "duration_ms": {
+              "anyOf": [
+                {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "duration"
+            },
+            "error_type": {
+              "enum": [
+                "none",
+                "invalid_request",
+                "auth",
+                "budget",
+                "rate_limited",
+                "upstream_error",
+                "upstream_timeout",
+                "client_cancelled",
+                "internal",
+                "other"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "http_status": {
+              "maximum": 599,
+              "minimum": 100,
+              "type": "integer",
+              "x-class": "count"
+            },
+            "meters": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "meter": {
+                        "enum": [
+                          "input_tokens",
+                          "output_tokens",
+                          "cached_input_tokens",
+                          "cache_write_tokens",
+                          "reasoning_tokens",
+                          "images",
+                          "audio_seconds",
+                          "search_calls",
+                          "tool_calls"
+                        ],
+                        "type": "string",
+                        "x-class": "enum"
+                      },
+                      "qty": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer",
+                        "x-class": "count"
+                      },
+                      "unit": {
+                        "enum": [
+                          "token",
+                          "image",
+                          "second",
+                          "call"
+                        ],
+                        "type": "string",
+                        "x-class": "enum"
+                      }
+                    },
+                    "required": [
+                      "meter",
+                      "qty",
+                      "unit"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 16,
+                  "minItems": 0,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "count"
+            },
+            "model_id": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "product": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "chat",
+                    "completion",
+                    "embedding",
+                    "image",
+                    "audio",
+                    "web_search",
+                    "tool",
+                    "batch_item"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
+            "queue_ms": {
+              "anyOf": [
+                {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "duration"
+            },
+            "request_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unmetered",
+                    "headroom",
+                    "near"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
+            "ttft_ms": {
+              "anyOf": [
+                {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "duration"
+            },
+            "workspace_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "minLength": 36,
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            }
+          },
+          "required": [
+            "request_id",
+            "dp",
+            "admit_status",
+            "http_status",
+            "error_type",
+            "cache"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "header",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "usage_record": {
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "additionalProperties": false,
+          "properties": {
+            "emitted_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "env": {
+              "enum": [
+                "prod",
+                "staging",
+                "dev"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "occurred_at": {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string",
+              "x-class": "ts"
+            },
+            "org_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "partition_key": {
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[0-9a-f:-]+$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "producer": {
+              "additionalProperties": false,
+              "properties": {
+                "build": {
+                  "maxLength": 40,
+                  "minLength": 40,
+                  "pattern": "^[0-9a-f]{40}$",
+                  "type": "string",
+                  "x-class": "digest"
+                },
+                "incarnation": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "instance_id": {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string",
+                  "x-class": "id"
+                },
+                "service": {
+                  "enum": [
+                    "cloud_api",
+                    "gateway",
+                    "inference_proxy",
+                    "cp_service",
+                    "legacy_worker"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                }
+              },
+              "required": [
+                "service",
+                "instance_id",
+                "incarnation",
+                "build"
+              ],
+              "type": "object"
+            },
+            "producer_host_id": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "residency": {
+              "anyOf": [
+                {
+                  "maxLength": 16,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9-]{0,15}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "schema_version": {
+              "const": 3,
+              "x-class": "ver"
+            },
+            "trace_id": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 32,
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "type": {
+              "const": "usage",
+              "x-class": "enum"
+            }
+          },
+          "required": [
+            "type",
+            "schema_version",
+            "env",
+            "org_id",
+            "partition_key",
+            "producer_host_id",
+            "producer",
+            "occurred_at",
+            "emitted_at"
+          ],
+          "type": "object"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "admission": {
+              "additionalProperties": false,
+              "properties": {
+                "billed_attempts": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "maximum": 32767,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "maxItems": 64,
+                      "minItems": 0,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "x-class": "count"
+                },
+                "cost_micro": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer",
+                  "x-class": "money"
+                },
+                "est_micro": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer",
+                  "x-class": "money"
+                },
+                "final": {
+                  "type": "boolean",
+                  "x-class": "enum"
+                },
+                "holder": {
+                  "anyOf": [
+                    {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "pattern": "^[a-z][a-z0-9-]{0,15}(:(0|[1-9][0-9]{0,5}))?$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "x-class": "id"
+                },
+                "path": {
+                  "enum": [
+                    "admitted",
+                    "unadmitted"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                },
+                "reserved_attempt": {
+                  "anyOf": [
+                    {
+                      "maximum": 32767,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "x-class": "count"
+                },
+                "scopes": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "format": "uuid",
+                        "maxLength": 36,
+                        "minLength": 36,
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                        "type": "string",
+                        "x-class": "id"
+                      },
+                      "kind": {
+                        "maximum": 32767,
+                        "minimum": 0,
+                        "type": "integer",
+                        "x-class": "enum"
+                      },
+                      "window_id": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer",
+                        "x-class": "id"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "window_id"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 32,
+                  "minItems": 0,
+                  "type": "array",
+                  "x-class": "id"
+                },
+                "tier": {
+                  "enum": [
+                    "unmetered",
+                    "headroom",
+                    "near"
+                  ],
+                  "type": "string",
+                  "x-class": "enum"
+                }
+              },
+              "required": [
+                "path",
+                "tier",
+                "final",
+                "est_micro",
+                "cost_micro",
+                "scopes"
+              ],
+              "type": "object"
+            },
+            "api_key_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "minLength": 36,
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "attempt": {
+              "maximum": 32767,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "count"
+            },
+            "billing_basis": {
+              "enum": [
+                "actual",
+                "input_only"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "catalog_version": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "ver"
+            },
+            "dp": {
+              "maxLength": 16,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9-]{0,15}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "duration_ms": {
+              "anyOf": [
+                {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "duration"
+            },
+            "gross_nano": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-class": "money"
+            },
+            "itl_ms": {
+              "anyOf": [
+                {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "duration"
+            },
+            "meters": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "meter": {
+                    "enum": [
+                      "input_tokens",
+                      "output_tokens",
+                      "cached_input_tokens",
+                      "cache_write_tokens",
+                      "reasoning_tokens",
+                      "images",
+                      "audio_seconds",
+                      "search_calls",
+                      "tool_calls"
+                    ],
+                    "type": "string",
+                    "x-class": "enum"
+                  },
+                  "qty": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer",
+                    "x-class": "count"
+                  },
+                  "unit": {
+                    "enum": [
+                      "token",
+                      "image",
+                      "second",
+                      "call"
+                    ],
+                    "type": "string",
+                    "x-class": "enum"
+                  }
+                },
+                "required": [
+                  "meter",
+                  "qty",
+                  "unit"
+                ],
+                "type": "object"
+              },
+              "maxItems": 16,
+              "minItems": 0,
+              "type": "array",
+              "x-class": "count"
+            },
+            "model_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "outcome": {
+              "enum": [
+                "completed",
+                "aborted_client",
+                "aborted_upstream",
+                "error_unbilled"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "parts": {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer",
+              "x-class": "count"
+            },
+            "product": {
+              "enum": [
+                "chat",
+                "completion",
+                "embedding",
+                "image",
+                "audio",
+                "web_search",
+                "tool",
+                "batch_item"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "provider_id": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            },
+            "provider_service_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "default",
+                    "flex",
+                    "priority",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
+            "receipt": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alg": {
+                      "enum": [
+                        "ed25519"
+                      ],
+                      "type": "string",
+                      "x-class": "enum"
+                    },
+                    "exp": {
+                      "format": "date-time",
+                      "maxLength": 27,
+                      "minLength": 27,
+                      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+                      "type": "string",
+                      "x-class": "ts"
+                    },
+                    "host_id": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "type": "string",
+                      "x-class": "id"
+                    },
+                    "issued_at": {
+                      "format": "date-time",
+                      "maxLength": 27,
+                      "minLength": 27,
+                      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+                      "type": "string",
+                      "x-class": "ts"
+                    },
+                    "key_epoch": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer",
+                      "x-class": "ver"
+                    },
+                    "key_id": {
+                      "format": "uuid",
+                      "maxLength": 36,
+                      "minLength": 36,
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                      "type": "string",
+                      "x-class": "id"
+                    },
+                    "kid": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "type": "string",
+                      "x-class": "id"
+                    },
+                    "org_id": {
+                      "format": "uuid",
+                      "maxLength": 36,
+                      "minLength": 36,
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                      "type": "string",
+                      "x-class": "id"
+                    },
+                    "sig": {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$",
+                      "type": "string",
+                      "x-class": "digest"
+                    }
+                  },
+                  "required": [
+                    "kid",
+                    "alg",
+                    "sig",
+                    "org_id",
+                    "key_id",
+                    "host_id",
+                    "key_epoch",
+                    "issued_at",
+                    "exp"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "request_id": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string",
+              "x-class": "id"
+            },
+            "requested_service_tier": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "default",
+                    "flex",
+                    "priority"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
+            "status": {
+              "enum": [
+                "ok",
+                "client_cancelled",
+                "upstream_error_billed",
+                "not_billed"
+              ],
+              "type": "string",
+              "x-class": "enum"
+            },
+            "stop_reason": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "completed",
+                    "incomplete",
+                    "length",
+                    "content_filter",
+                    "client_disconnect",
+                    "provider_error",
+                    "timeout",
+                    "tool_calls",
+                    "stop",
+                    "rate_limited",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "enum"
+            },
+            "ttft_ms": {
+              "anyOf": [
+                {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "duration"
+            },
+            "workspace_id": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "minLength": 36,
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-class": "id"
+            }
+          },
+          "required": [
+            "request_id",
+            "attempt",
+            "dp",
+            "product",
+            "model_id",
+            "status",
+            "outcome",
+            "billing_basis",
+            "parts",
+            "meters",
+            "catalog_version",
+            "gross_nano",
+            "admission"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "header",
+        "payload"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated from the field manifest; do not edit.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/usage_record"
+    },
+    {
+      "$ref": "#/$defs/telemetry_record"
+    },
+    {
+      "$ref": "#/$defs/signature_record"
+    },
+    {
+      "$ref": "#/$defs/balance_change_record"
+    }
+  ],
+  "title": "cloud-platform-events v3 records"
+}
