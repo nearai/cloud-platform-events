@@ -1,0 +1,114 @@
+//! The `balance_change` record (`schema_version` 1): a signed change of one scope's admission
+//! snapshot, published after the change commits. Never gates a request.
+//!
+//! Money fields are decimal strings of an `i64`, because balances can exceed 2^53 nano. The
+//! publisher signs the canonical bytes with ed25519; verifiers hold the public key only.
+
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use uuid::Uuid;
+
+use crate::ids::{event_id, scope_key};
+use crate::registry::{EventType, ScopeKind, SigAlg};
+use crate::v3::{Header, Id};
+
+/// An `i64` carried as a decimal string: optional `-`, no `+`, no leading zeros, no `-0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DecimalI64(pub i64);
+
+impl Serialize for DecimalI64 {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for DecimalI64 {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        match s.parse::<i64>() {
+            Ok(v) if v.to_string() == s => Ok(Self(v)),
+            _ => Err(D::Error::custom("not a canonical decimal i64 string")),
+        }
+    }
+}
+
+/// Publisher signature over [`BalanceChangeRecord::canonical_bytes`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalanceChangeSig {
+    /// Key id, at most 32 bytes.
+    pub kid: String,
+    pub alg: SigAlg,
+    /// Base64 signature, at most 128 bytes.
+    pub sig: String,
+}
+
+/// Payload: the identity of the scope row and its new state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalanceChangePayload {
+    pub dp: String,
+    pub scope_kind: ScopeKind,
+    pub scope_id: Id,
+    pub window_id: i32,
+    /// Monotone per scope; has gaps (the publisher coalesces and `ver_lift` jumps).
+    pub ver: i64,
+    /// 0 unmetered, 1 metered.
+    pub risk_class: u8,
+    /// 0 allow, 1 stop.
+    pub verdict: u8,
+    /// 1 exhausted, 2 debt, 3 inactive, 4 limit_zero; null when `verdict` is allow.
+    #[serde(default)]
+    pub stop_reason: Option<u8>,
+    /// 0 unmetered, 1 headroom, 2 near.
+    pub tier: u8,
+    pub epoch: i64,
+    pub remaining_nano: DecimalI64,
+    pub applied_micro: DecimalI64,
+    pub parked_micro: DecimalI64,
+    pub x_nano: DecimalI64,
+    pub threshold_nano: DecimalI64,
+    /// True iff `risk_class`, `verdict`, `stop_reason` or `epoch` differs from the last value
+    /// this publisher process published for the scope (unknown after a restart counts as
+    /// false). Also sent as the SNS message attribute `cfg`.
+    pub cfg: bool,
+    /// The scope row was deleted (an old window).
+    pub deleted: bool,
+    /// Absent only while the record is being built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig: Option<BalanceChangeSig>,
+}
+
+impl BalanceChangePayload {
+    /// The `event_id` the header of this record must carry:
+    /// `UUIDv5(NS_EVENTS, "balance_change:" org_id ":" scope_key ":" ver)`.
+    pub fn expected_event_id(&self, org_id: &Uuid) -> Option<Uuid> {
+        let ver = u64::try_from(self.ver).ok()?;
+        let subject = scope_key(&self.dp, self.scope_kind, &self.scope_id.0, self.window_id);
+        Some(event_id(EventType::BalanceChange, org_id, &subject, ver))
+    }
+}
+
+/// A balance-change event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalanceChangeRecord {
+    pub header: Header,
+    pub payload: BalanceChangePayload,
+}
+
+impl BalanceChangeRecord {
+    /// The bytes the publisher signs: the record serialized as compact JSON with `sig`
+    /// removed and keys in manifest order (the declaration order of these types).
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        #[derive(Serialize)]
+        struct Unsigned<'a> {
+            header: &'a Header,
+            payload: &'a BalanceChangePayload,
+        }
+        let mut payload = self.payload.clone();
+        payload.sig = None;
+        serde_json::to_vec(&Unsigned {
+            header: &self.header,
+            payload: &payload,
+        })
+        .expect("a record of plain fields always serializes")
+    }
+}

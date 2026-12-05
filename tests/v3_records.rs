@@ -1,0 +1,379 @@
+//! v3 records: wire shape, derived checks, routing functions, balance-change signing bytes,
+//! and the manifest and committed JSON Schema.
+
+use cloud_platform_events::balance_change::*;
+use cloud_platform_events::ids::*;
+use cloud_platform_events::manifest::{self, Class, RecordKind};
+use cloud_platform_events::registry::*;
+use cloud_platform_events::v3::*;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+fn u(s: &str) -> Uuid {
+    Uuid::parse_str(s).unwrap()
+}
+
+fn ts(s: &str) -> Ts {
+    Ts(s.parse().unwrap())
+}
+
+const ORG: &str = "11111111-2222-4333-8444-555555555555";
+const KEY: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const REQ: &str = "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b";
+
+fn header(t: EventType, event_id: Uuid) -> Header {
+    Header {
+        event_type: t,
+        schema_version: t.schema_version(),
+        event_id: event_id.into(),
+        env: Env::Staging,
+        org_id: u(ORG).into(),
+        partition_key: ORG.into(),
+        producer_host_id: "api-1.internal".into(),
+        producer: ProducerInfo {
+            service: Service::CloudApi,
+            instance_id: "api-1".into(),
+            incarnation: "api-1:0197a3b2-0000-7000-8000-000000000001".into(),
+            build: "0123456789abcdef0123456789abcdef01234567".into(),
+        },
+        occurred_at: ts("2026-12-05T10:11:12.123456Z"),
+        emitted_at: ts("2026-12-05T10:11:12.234567Z"),
+        trace_id: None,
+    }
+}
+
+fn usage() -> UsageRecord {
+    let req = u(REQ);
+    let dedupe = dedupe_id(&req, 2);
+    let at = ts("2026-12-05T10:11:12.123456Z");
+    UsageRecord {
+        header: header(
+            EventType::Usage,
+            event_id(EventType::Usage, &u(ORG), &dedupe.to_string(), 0),
+        ),
+        payload: UsagePayload {
+            request_id: req.into(),
+            attempt: 2,
+            dedupe_kind: DedupeKind::V2,
+            dedupe_id: dedupe.into(),
+            inference_id: None,
+            response_id: Some("chatcmpl-abc123".into()),
+            dp: "dp1".into(),
+            api_key_id: Some(u(KEY).into()),
+            workspace_id: None,
+            product: Product::Chat,
+            model_id: "deepseek-ai/DeepSeek-V3.1".into(),
+            provider_id: Some("prov-1".into()),
+            service_tier: Some(cloud_platform_events::ProviderServiceTier::Default),
+            stop_reason: Some(cloud_platform_events::StopReason::Stop),
+            status: UsageStatus::Ok,
+            outcome: Outcome::Completed,
+            billing_basis: BillingBasis::Actual,
+            parts: 1,
+            meters: vec![
+                MeterLine {
+                    meter: Meter::InputTokens,
+                    qty: 1200,
+                    unit: MeterUnit::Token,
+                },
+                MeterLine {
+                    meter: Meter::OutputTokens,
+                    qty: 350,
+                    unit: MeterUnit::Token,
+                },
+            ],
+            price_version: 7,
+            gross_nano: 1_234_567,
+            admission: Admission {
+                path: AdmissionPath::Admitted,
+                tier: Tier::Headroom,
+                is_final: true,
+                billed_attempts: Some(vec![2]),
+                est_micro: 2_000,
+                cost_micro: 1_235,
+                scopes: scopes_for(&u(ORG), Some(&u(KEY)), at),
+                holder: None,
+            },
+            receipt: None,
+            ttft_ms: Some(180),
+            duration_ms: Some(2_400),
+            itl_ms: None,
+        },
+    }
+}
+
+fn telemetry() -> TelemetryRecord {
+    let mut h = header(
+        EventType::Telemetry,
+        u("f7da6e0d-0035-51d3-9f98-253502658b6d"),
+    );
+    h.org_id = Uuid::nil().into();
+    h.partition_key = REQ.into();
+    TelemetryRecord {
+        header: h,
+        payload: TelemetryPayload {
+            request_id: u(REQ).into(),
+            attempt: None,
+            dp: "dp1".into(),
+            api_key_id: None,
+            workspace_id: None,
+            product: None,
+            model_id: None,
+            admit_status: AdmitStatus::NotReached,
+            http_status: 401,
+            error_type: ErrorType::Auth,
+            tier: None,
+            ttft_ms: None,
+            duration_ms: None,
+            queue_ms: None,
+            meters: None,
+            cache: CacheState::None,
+        },
+    }
+}
+
+fn balance_change() -> BalanceChangeRecord {
+    let scope = u("ef83c643-d28a-5e30-acf2-5f801aeb8c56");
+    let payload = BalanceChangePayload {
+        dp: "dp1".into(),
+        scope_kind: ScopeKind::MODEL,
+        scope_id: scope.into(),
+        window_id: 202612,
+        ver: 42,
+        risk_class: 1,
+        verdict: 0,
+        stop_reason: None,
+        tier: 1,
+        epoch: 3,
+        // Beyond 2^53: exact only as a string.
+        remaining_nano: DecimalI64(9_007_199_254_740_993),
+        applied_micro: DecimalI64(125),
+        parked_micro: DecimalI64(0),
+        x_nano: DecimalI64(5_000_000_000),
+        threshold_nano: DecimalI64(-1),
+        cfg: true,
+        deleted: false,
+        sig: Some(BalanceChangeSig {
+            kid: "k1".into(),
+            alg: SigAlg::Ed25519,
+            sig: "c2ln".into(),
+        }),
+    };
+    let id = payload.expected_event_id(&u(ORG)).unwrap();
+    let mut h = header(EventType::BalanceChange, id);
+    h.env = Env::Prod;
+    h.producer.service = Service::CpService;
+    BalanceChangeRecord { header: h, payload }
+}
+
+fn value<T: serde::Serialize>(t: &T) -> Value {
+    serde_json::to_value(t).unwrap()
+}
+
+#[test]
+fn usage_record_has_the_frozen_wire_shape() {
+    let expected = std::fs::read_to_string("tests/fixtures/usage_v3.json").unwrap();
+    let record = usage();
+    assert_eq!(serde_json::to_string(&record).unwrap(), expected.trim_end());
+    let back: UsageRecord = serde_json::from_str(&expected).unwrap();
+    assert_eq!(back, record);
+    assert!(serde_json::to_vec(&record).unwrap().len() < MAX_RECORD_BYTES);
+
+    // Uppercase ids and non-canonical timestamps are refused, not normalized.
+    let upper = expected.replace(REQ, &REQ.to_uppercase());
+    assert!(serde_json::from_str::<UsageRecord>(&upper).is_err());
+    let coarse = expected.replace("10:11:12.123456Z", "10:11:12Z");
+    assert!(serde_json::from_str::<UsageRecord>(&coarse).is_err());
+}
+
+#[test]
+fn derived_fields_are_checkable_by_the_consumer() {
+    let mut p = usage().payload;
+    assert!(p.dedupe_id_matches());
+    assert_eq!(p.cost_micro(), Some(1_235));
+    assert!(p.admission_cost_matches());
+    assert!(p.admission.is_consistent());
+
+    p.admission.cost_micro = 1_234;
+    assert!(!p.admission_cost_matches());
+    p.attempt = 3;
+    assert!(!p.dedupe_id_matches());
+
+    // Legacy dedupe ids are the inference id.
+    let inference = u("22222222-3333-4444-8555-666666666666");
+    p.dedupe_kind = DedupeKind::LegacyInferenceId;
+    p.inference_id = Some(inference.into());
+    p.dedupe_id = inference.into();
+    assert!(p.dedupe_id_matches());
+
+    p.admission.billed_attempts = None;
+    assert!(
+        !p.admission.is_consistent(),
+        "a final lists its billed attempts"
+    );
+    p.admission.is_final = false;
+    p.admission.path = AdmissionPath::Unadmitted;
+    assert!(
+        !p.admission.is_consistent(),
+        "an unadmitted event lists no scopes"
+    );
+}
+
+#[test]
+fn routing_follows_tier_holder_and_the_leases_flag() {
+    let mut a = usage().payload.admission;
+    assert_eq!(topic_for(&a), Topic::Usage);
+    a.tier = Tier::Near;
+    assert_eq!(topic_for(&a), Topic::UsagePriority);
+
+    let key_day = a.scopes[1];
+    assert_eq!(
+        (key_day.kind, key_day.window_id),
+        (ScopeKind::KEY, 20_261_205)
+    );
+    assert_eq!(a.scopes[2].window_id, 202_612);
+    assert_eq!(a.scopes[0].window_id, 0);
+
+    let org = u(ORG);
+    assert_eq!(cell_for("dp1", &a, &key_day, true), Cell::Home);
+    a.holder = Some("dp2:3".into());
+    // With leases off a set holder is ignored by release and ledger alike.
+    assert_eq!(cell_for("dp1", &a, &key_day, false), Cell::Home);
+    assert_eq!(usage_partition_key(&org, a.holder.as_deref(), false), ORG);
+    // With leases on it names the child row and the shard partition.
+    let lease = lease_id("dp1", "dp2:3", ScopeKind::KEY, &u(KEY), 20_261_205);
+    assert_eq!(cell_for("dp1", &a, &key_day, true), Cell::Lease(lease));
+    assert_eq!(
+        usage_partition_key(&org, a.holder.as_deref(), true),
+        format!("{ORG}:3")
+    );
+    assert_eq!(usage_partition_key(&org, Some("dp2"), true), ORG);
+    // A malformed holder never selects a lease.
+    for bad in ["DP2", "dp2:", ":3", "dp2:x", "dp2:1234567", "a b"] {
+        a.holder = Some(bad.into());
+        assert_eq!(cell_for("dp1", &a, &key_day, true), Cell::Home, "{bad}");
+    }
+}
+
+#[test]
+fn balance_change_signs_canonical_bytes_without_sig() {
+    let record = balance_change();
+    let canonical = String::from_utf8(record.canonical_bytes()).unwrap();
+    let expected = std::fs::read_to_string("tests/fixtures/balance_change_canonical.json").unwrap();
+    assert_eq!(canonical, expected.trim_end());
+    assert!(!canonical.contains("\"sig\""));
+    assert!(canonical.contains("\"remaining_nano\":\"9007199254740993\""));
+
+    // Changing the signature does not change the signed bytes; changing a field does.
+    let mut other = record.clone();
+    other.payload.sig.as_mut().unwrap().sig = "b3RoZXI=".into();
+    assert_eq!(other.canonical_bytes(), record.canonical_bytes());
+    other.payload.ver += 1;
+    assert_ne!(other.canonical_bytes(), record.canonical_bytes());
+
+    // The signed record round trips with its sig; the event id follows the scope and ver.
+    let back: BalanceChangeRecord = serde_json::from_value(value(&record)).unwrap();
+    assert_eq!(back, record);
+    assert_eq!(
+        back.header.event_id.0,
+        u("ec16165a-6266-50ba-8c51-4f06425cfa54")
+    );
+
+    // Money strings must be canonical decimals.
+    for bad in ["+5", "007", "-0", "1e3", "5 ", "9223372036854775808"] {
+        let mut v = value(&record);
+        v["payload"]["x_nano"] = json!(bad);
+        assert!(
+            serde_json::from_value::<BalanceChangeRecord>(v).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn records_conform_to_the_manifest_and_nothing_else_does() {
+    let usage_v = value(&usage());
+    let tel_v = value(&telemetry());
+    let bc_v = value(&balance_change());
+    manifest::conforms(RecordKind::Usage, &usage_v).unwrap();
+    manifest::conforms(RecordKind::Telemetry, &tel_v).unwrap();
+    manifest::conforms(RecordKind::BalanceChange, &bc_v).unwrap();
+    assert!(manifest::conforms(RecordKind::Telemetry, &usage_v).is_err());
+
+    let mutate = |f: &dyn Fn(&mut Value)| {
+        let mut v = usage_v.clone();
+        f(&mut v);
+        manifest::conforms(RecordKind::Usage, &v).unwrap_err()
+    };
+    // A field outside the manifest, anywhere, is refused.
+    assert!(mutate(&|v| v["payload"]["prompt"] = json!("x")).contains("prompt"));
+    assert!(mutate(&|v| v["payload"]["admission"]["note"] = json!("x")).contains("note"));
+    // Free text does not fit an identifier field.
+    assert!(mutate(&|v| v["payload"]["model_id"] = json!("a model name")).contains("model_id"));
+    assert!(mutate(&|v| v["payload"]["stop_reason"] = json!("because")).contains("stop_reason"));
+    // Bounds: 33 scopes, a money value past 2^53 - 1, a bad enum.
+    let scope = usage_v["payload"]["admission"]["scopes"][0].clone();
+    assert!(
+        mutate(&|v| v["payload"]["admission"]["scopes"] = json!(vec![scope.clone(); 33]))
+            .contains("scopes")
+    );
+    assert!(
+        mutate(&|v| v["payload"]["gross_nano"] = json!(9_007_199_254_740_992_i64))
+            .contains("gross_nano")
+    );
+    assert!(mutate(&|v| v["payload"]["product"] = json!("chatty")).contains("product"));
+}
+
+fn committed_schema_path() -> &'static str {
+    "schema/events-v3.schema.json"
+}
+
+#[test]
+fn committed_schema_matches_the_manifest() {
+    let generated = manifest::schema_json();
+    if std::env::var_os("UPDATE_SCHEMA").is_some() {
+        std::fs::write(committed_schema_path(), &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(committed_schema_path()).unwrap();
+    assert!(
+        committed == generated,
+        "schema/events-v3.schema.json is stale: run `UPDATE_SCHEMA=1 cargo test` and commit it"
+    );
+}
+
+/// Every string in the schema is a closed set or bounded by a pattern, and every field has one
+/// of the known classes: the schema has no free-text field class.
+fn walk(node: &Value, free_text: &mut Vec<String>) {
+    match node {
+        Value::Object(m) => {
+            if m.get("type") == Some(&json!("string"))
+                && !(m.contains_key("enum")
+                    || (m.contains_key("pattern") && m.contains_key("maxLength")))
+            {
+                free_text.push(node.to_string());
+            }
+            if let Some(Value::Object(props)) = m.get("properties") {
+                for (name, p) in props {
+                    let class = p.get("x-class").and_then(Value::as_str);
+                    let container =
+                        p.get("properties").is_some() || p["anyOf"][0].get("properties").is_some();
+                    let known = class.is_some_and(|c| Class::ALL.iter().any(|k| k.as_str() == c));
+                    if !(known || container) {
+                        free_text.push(format!("property {name} has no known class"));
+                    }
+                }
+            }
+            m.values().for_each(|v| walk(v, free_text));
+        }
+        Value::Array(a) => a.iter().for_each(|v| walk(v, free_text)),
+        _ => {}
+    }
+}
+
+#[test]
+fn schema_has_no_free_text_field() {
+    let mut offenders = Vec::new();
+    walk(&manifest::schema(), &mut offenders);
+    assert!(offenders.is_empty(), "{offenders:#?}");
+    assert!(!Class::ALL.iter().any(|c| c.as_str().contains("text")));
+}

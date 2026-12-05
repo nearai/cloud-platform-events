@@ -1,0 +1,643 @@
+//! The field allow-list: the single list of every field a v3 record may carry, with its type,
+//! class and bounds, and the JSON Schema generated from it.
+//!
+//! A field is an id, enum, count, duration, ts, money, ver or digest. There is no free-text
+//! class: every string field is a UUID, a timestamp, a closed enum, a hex or base64 digest, a
+//! decimal integer, or a bounded identifier of printable ASCII without spaces. Adding a field
+//! needs a privacy approver. The committed schema is `schema/events-v3.schema.json`; a test
+//! regenerates it and fails on any difference (`UPDATE_SCHEMA=1 cargo test` rewrites it).
+
+use serde_json::{json, Map, Value};
+
+use crate::money::MAX_JSON_INT;
+use crate::registry::{
+    AdmissionPath, AdmitStatus, BillingBasis, CacheState, DedupeKind, Env, ErrorType, EventType,
+    Meter, MeterUnit, Outcome, Product, Service, SigAlg, Tier, UsageStatus,
+};
+use crate::v3::{MAX_BILLED_ATTEMPTS, MAX_METERS, MAX_SCOPES};
+
+/// What a field is. There is deliberately no variant for free text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Id,
+    Enum,
+    Count,
+    Duration,
+    Ts,
+    Money,
+    Ver,
+    Digest,
+}
+
+impl Class {
+    /// Every class.
+    pub const ALL: &'static [Class] = &[
+        Class::Id,
+        Class::Enum,
+        Class::Count,
+        Class::Duration,
+        Class::Ts,
+        Class::Money,
+        Class::Ver,
+        Class::Digest,
+    ];
+
+    /// The name used in the schema (`x-class`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Id => "id",
+            Self::Enum => "enum",
+            Self::Count => "count",
+            Self::Duration => "duration",
+            Self::Ts => "ts",
+            Self::Money => "money",
+            Self::Ver => "ver",
+            Self::Digest => "digest",
+        }
+    }
+}
+
+/// The characters a bounded string may use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharSet {
+    /// Printable ASCII without space (`!` to `~`).
+    Graphic,
+    /// A dp: `^[a-z][a-z0-9-]{0,15}$`.
+    Dp,
+    /// A lease holder: a dp, optionally `:<1-6 digits>`.
+    Holder,
+    /// Standard base64.
+    Base64,
+}
+
+impl CharSet {
+    fn pattern(self) -> &'static str {
+        match self {
+            Self::Graphic => "^[!-~]+$",
+            Self::Dp => "^[a-z][a-z0-9-]{0,15}$",
+            Self::Holder => "^[a-z][a-z0-9-]{0,15}(:[0-9]{1,6})?$",
+            Self::Base64 => "^[A-Za-z0-9+/]+={0,2}$",
+        }
+    }
+
+    fn accepts(self, s: &str) -> bool {
+        let b = s.as_bytes();
+        match self {
+            Self::Graphic => b.iter().all(u8::is_ascii_graphic),
+            Self::Dp => {
+                (1..=16).contains(&b.len())
+                    && b[0].is_ascii_lowercase()
+                    && b.iter()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+            }
+            Self::Holder => {
+                let (dp, shard) = s.split_once(':').map_or((s, None), |(d, n)| (d, Some(n)));
+                Self::Dp.accepts(dp)
+                    && shard.is_none_or(|n| {
+                        (1..=6).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit())
+                    })
+            }
+            Self::Base64 => {
+                let body = s.trim_end_matches('=');
+                s.len() - body.len() <= 2
+                    && b.iter().all(|c| {
+                        c.is_ascii_alphanumeric() || *c == b'+' || *c == b'/' || *c == b'='
+                    })
+            }
+        }
+    }
+}
+
+/// The type and bounds of a field.
+#[derive(Clone, Copy, Debug)]
+pub enum Ty {
+    Uuid,
+    Ts,
+    Bool,
+    Int {
+        min: i64,
+        max: i64,
+    },
+    /// 1 to `max` bytes of `set`.
+    Str {
+        max: usize,
+        set: CharSet,
+    },
+    /// Exactly `n` lowercase hex digits.
+    Hex(usize),
+    Enum(&'static [&'static str]),
+    /// An `i64` as a canonical decimal string.
+    Decimal,
+    Array {
+        min: usize,
+        max: usize,
+        item: &'static Ty,
+    },
+    Object(&'static [Field]),
+}
+
+/// One allowed field. `nullable` fields may be absent or null.
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    pub name: &'static str,
+    pub ty: Ty,
+    /// `None` only for an object, whose own fields carry classes.
+    pub class: Option<Class>,
+    pub nullable: bool,
+}
+
+const fn f(name: &'static str, ty: Ty, class: Class) -> Field {
+    Field {
+        name,
+        ty,
+        class: Some(class),
+        nullable: false,
+    }
+}
+
+const fn n(name: &'static str, ty: Ty, class: Class) -> Field {
+    Field {
+        name,
+        ty,
+        class: Some(class),
+        nullable: true,
+    }
+}
+
+const fn obj(name: &'static str, fields: &'static [Field]) -> Field {
+    Field {
+        name,
+        ty: Ty::Object(fields),
+        class: None,
+        nullable: false,
+    }
+}
+
+const fn int(min: i64, max: i64) -> Ty {
+    Ty::Int { min, max }
+}
+
+const fn graphic(max: usize) -> Ty {
+    Ty::Str {
+        max,
+        set: CharSet::Graphic,
+    }
+}
+
+const U32: Ty = int(0, u32::MAX as i64);
+const SAFE: Ty = int(0, MAX_JSON_INT);
+const SIGNED_SAFE: Ty = int(-MAX_JSON_INT, MAX_JSON_INT);
+const DP: Ty = Ty::Str {
+    max: 16,
+    set: CharSet::Dp,
+};
+
+const STOP_REASONS: &[&str] = &[
+    "completed",
+    "incomplete",
+    "length",
+    "content_filter",
+    "client_disconnect",
+    "provider_error",
+    "timeout",
+    "tool_calls",
+    "stop",
+    "rate_limited",
+    "other",
+];
+const SERVICE_TIERS: &[&str] = &["default", "flex", "priority", "unknown"];
+
+const PRODUCER: &[Field] = &[
+    f("service", Ty::Enum(Service::NAMES), Class::Enum),
+    f("instance_id", graphic(63), Class::Id),
+    f("incarnation", graphic(100), Class::Id),
+    f("build", Ty::Hex(40), Class::Digest),
+];
+
+/// Header fields, common to every record. `type` and `schema_version` are fixed per record
+/// kind in the schema.
+pub const HEADER: &[Field] = &[
+    f("type", Ty::Enum(EventType::NAMES), Class::Enum),
+    f("schema_version", int(1, u16::MAX as i64), Class::Ver),
+    f("event_id", Ty::Uuid, Class::Id),
+    f("env", Ty::Enum(Env::NAMES), Class::Enum),
+    f("org_id", Ty::Uuid, Class::Id),
+    f("partition_key", graphic(80), Class::Id),
+    f("producer_host_id", graphic(64), Class::Id),
+    obj("producer", PRODUCER),
+    f("occurred_at", Ty::Ts, Class::Ts),
+    f("emitted_at", Ty::Ts, Class::Ts),
+    n("trace_id", Ty::Hex(32), Class::Id),
+];
+
+const SCOPE: &[Field] = &[
+    f("kind", int(0, i16::MAX as i64), Class::Enum),
+    f("id", Ty::Uuid, Class::Id),
+    f(
+        "window_id",
+        int(i32::MIN as i64, i32::MAX as i64),
+        Class::Id,
+    ),
+];
+
+const METER_LINE: &[Field] = &[
+    f("meter", Ty::Enum(Meter::NAMES), Class::Enum),
+    f("qty", SAFE, Class::Count),
+    f("unit", Ty::Enum(MeterUnit::NAMES), Class::Enum),
+];
+
+const ADMISSION: &[Field] = &[
+    f("path", Ty::Enum(AdmissionPath::NAMES), Class::Enum),
+    f("tier", Ty::Enum(Tier::NAMES), Class::Enum),
+    f("final", Ty::Bool, Class::Enum),
+    n(
+        "billed_attempts",
+        Ty::Array {
+            min: 0,
+            max: MAX_BILLED_ATTEMPTS,
+            item: &U32,
+        },
+        Class::Count,
+    ),
+    f("est_micro", SAFE, Class::Money),
+    f("cost_micro", SAFE, Class::Money),
+    f(
+        "scopes",
+        Ty::Array {
+            min: 0,
+            max: MAX_SCOPES,
+            item: &Ty::Object(SCOPE),
+        },
+        Class::Id,
+    ),
+    n(
+        "holder",
+        Ty::Str {
+            max: 32,
+            set: CharSet::Holder,
+        },
+        Class::Id,
+    ),
+];
+
+const RECEIPT: &[Field] = &[
+    f("kid", graphic(32), Class::Id),
+    f("alg", Ty::Enum(SigAlg::NAMES), Class::Enum),
+    f(
+        "sig",
+        Ty::Str {
+            max: 128,
+            set: CharSet::Base64,
+        },
+        Class::Digest,
+    ),
+    f("org_id", Ty::Uuid, Class::Id),
+    f("key_id", Ty::Uuid, Class::Id),
+    f("host_id", graphic(64), Class::Id),
+    f("key_epoch", SIGNED_SAFE, Class::Ver),
+    f("issued_at", Ty::Ts, Class::Ts),
+    f("exp", Ty::Ts, Class::Ts),
+];
+
+/// Usage payload fields (`schema_version` 3).
+pub const USAGE: &[Field] = &[
+    f("request_id", Ty::Uuid, Class::Id),
+    f("attempt", U32, Class::Count),
+    f("dedupe_kind", Ty::Enum(DedupeKind::NAMES), Class::Enum),
+    f("dedupe_id", Ty::Uuid, Class::Id),
+    n("inference_id", Ty::Uuid, Class::Id),
+    n("response_id", graphic(128), Class::Id),
+    f("dp", DP, Class::Id),
+    n("api_key_id", Ty::Uuid, Class::Id),
+    n("workspace_id", Ty::Uuid, Class::Id),
+    f("product", Ty::Enum(Product::NAMES), Class::Enum),
+    f("model_id", graphic(128), Class::Id),
+    n("provider_id", graphic(64), Class::Id),
+    n("service_tier", Ty::Enum(SERVICE_TIERS), Class::Enum),
+    n("stop_reason", Ty::Enum(STOP_REASONS), Class::Enum),
+    f("status", Ty::Enum(UsageStatus::NAMES), Class::Enum),
+    f("outcome", Ty::Enum(Outcome::NAMES), Class::Enum),
+    f("billing_basis", Ty::Enum(BillingBasis::NAMES), Class::Enum),
+    f("parts", int(1, u16::MAX as i64), Class::Count),
+    f(
+        "meters",
+        Ty::Array {
+            min: 0,
+            max: MAX_METERS,
+            item: &Ty::Object(METER_LINE),
+        },
+        Class::Count,
+    ),
+    f("price_version", SAFE, Class::Ver),
+    f("gross_nano", SAFE, Class::Money),
+    obj("admission", ADMISSION),
+    Field {
+        name: "receipt",
+        ty: Ty::Object(RECEIPT),
+        class: None,
+        nullable: true,
+    },
+    n("ttft_ms", U32, Class::Duration),
+    n("duration_ms", U32, Class::Duration),
+    n("itl_ms", U32, Class::Duration),
+];
+
+/// Telemetry payload fields (`schema_version` 1).
+pub const TELEMETRY: &[Field] = &[
+    f("request_id", Ty::Uuid, Class::Id),
+    n("attempt", U32, Class::Count),
+    f("dp", DP, Class::Id),
+    n("api_key_id", Ty::Uuid, Class::Id),
+    n("workspace_id", Ty::Uuid, Class::Id),
+    n("product", Ty::Enum(Product::NAMES), Class::Enum),
+    n("model_id", graphic(128), Class::Id),
+    f("admit_status", Ty::Enum(AdmitStatus::NAMES), Class::Enum),
+    f("http_status", int(100, 599), Class::Count),
+    f("error_type", Ty::Enum(ErrorType::NAMES), Class::Enum),
+    n("tier", Ty::Enum(Tier::NAMES), Class::Enum),
+    n("ttft_ms", U32, Class::Duration),
+    n("duration_ms", U32, Class::Duration),
+    n("queue_ms", U32, Class::Duration),
+    n(
+        "meters",
+        Ty::Array {
+            min: 0,
+            max: MAX_METERS,
+            item: &Ty::Object(METER_LINE),
+        },
+        Class::Count,
+    ),
+    f("cache", Ty::Enum(CacheState::NAMES), Class::Enum),
+];
+
+const BC_SIG: &[Field] = &[
+    f("kid", graphic(32), Class::Id),
+    f("alg", Ty::Enum(SigAlg::NAMES), Class::Enum),
+    f(
+        "sig",
+        Ty::Str {
+            max: 128,
+            set: CharSet::Base64,
+        },
+        Class::Digest,
+    ),
+];
+
+/// Balance-change payload fields (`schema_version` 1). Money is a decimal string.
+pub const BALANCE_CHANGE: &[Field] = &[
+    f("dp", DP, Class::Id),
+    f("scope_kind", int(0, i16::MAX as i64), Class::Enum),
+    f("scope_id", Ty::Uuid, Class::Id),
+    f(
+        "window_id",
+        int(i32::MIN as i64, i32::MAX as i64),
+        Class::Id,
+    ),
+    f("ver", SAFE, Class::Ver),
+    f("risk_class", int(0, 1), Class::Enum),
+    f("verdict", int(0, 1), Class::Enum),
+    n("stop_reason", int(1, 4), Class::Enum),
+    f("tier", int(0, 2), Class::Enum),
+    f("epoch", SAFE, Class::Ver),
+    f("remaining_nano", Ty::Decimal, Class::Money),
+    f("applied_micro", Ty::Decimal, Class::Money),
+    f("parked_micro", Ty::Decimal, Class::Money),
+    f("x_nano", Ty::Decimal, Class::Money),
+    f("threshold_nano", Ty::Decimal, Class::Money),
+    f("cfg", Ty::Bool, Class::Enum),
+    f("deleted", Ty::Bool, Class::Enum),
+    obj("sig", BC_SIG),
+];
+
+/// The record kinds that have a payload manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordKind {
+    Usage,
+    Telemetry,
+    BalanceChange,
+}
+
+impl RecordKind {
+    /// Every kind, in schema order.
+    pub const ALL: &'static [RecordKind] = &[
+        RecordKind::Usage,
+        RecordKind::Telemetry,
+        RecordKind::BalanceChange,
+    ];
+
+    /// The header `type`.
+    pub fn event_type(self) -> EventType {
+        match self {
+            Self::Usage => EventType::Usage,
+            Self::Telemetry => EventType::Telemetry,
+            Self::BalanceChange => EventType::BalanceChange,
+        }
+    }
+
+    /// The payload fields.
+    pub fn payload(self) -> &'static [Field] {
+        match self {
+            Self::Usage => USAGE,
+            Self::Telemetry => TELEMETRY,
+            Self::BalanceChange => BALANCE_CHANGE,
+        }
+    }
+}
+
+const UUID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const TS_PATTERN: &str = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$";
+const DECIMAL_PATTERN: &str = "^-?(0|[1-9][0-9]*)$";
+
+fn ty_schema(ty: &Ty) -> Value {
+    match ty {
+        Ty::Uuid => json!({"type": "string", "format": "uuid", "pattern": UUID_PATTERN,
+            "minLength": 36, "maxLength": 36}),
+        Ty::Ts => json!({"type": "string", "format": "date-time", "pattern": TS_PATTERN,
+            "minLength": 27, "maxLength": 27}),
+        Ty::Bool => json!({"type": "boolean"}),
+        Ty::Int { min, max } => json!({"type": "integer", "minimum": min, "maximum": max}),
+        Ty::Str { max, set } => json!({"type": "string", "minLength": 1, "maxLength": max,
+            "pattern": set.pattern()}),
+        Ty::Hex(len) => json!({"type": "string", "minLength": len, "maxLength": len,
+            "pattern": format!("^[0-9a-f]{{{len}}}$")}),
+        Ty::Enum(values) => json!({"type": "string", "enum": values}),
+        Ty::Decimal => json!({"type": "string", "minLength": 1, "maxLength": 20,
+            "pattern": DECIMAL_PATTERN}),
+        Ty::Array { min, max, item } => json!({"type": "array", "minItems": min,
+            "maxItems": max, "items": ty_schema(item)}),
+        Ty::Object(fields) => object_schema(fields, &Map::new()),
+    }
+}
+
+fn field_schema(field: &Field) -> Value {
+    let mut s = ty_schema(&field.ty);
+    if field.nullable {
+        s = json!({"anyOf": [s, {"type": "null"}]});
+    }
+    if let (Some(class), Value::Object(m)) = (field.class, &mut s) {
+        m.insert("x-class".into(), json!(class.as_str()));
+    }
+    s
+}
+
+/// An object schema over `fields`; `fixed` replaces the schema of a named property.
+fn object_schema(fields: &[Field], fixed: &Map<String, Value>) -> Value {
+    let mut props = Map::new();
+    let mut required = Vec::new();
+    for field in fields {
+        let schema = fixed
+            .get(field.name)
+            .cloned()
+            .unwrap_or_else(|| field_schema(field));
+        props.insert(field.name.to_owned(), schema);
+        if !field.nullable {
+            required.push(field.name);
+        }
+    }
+    json!({"type": "object", "properties": props, "required": required,
+        "additionalProperties": false})
+}
+
+fn record_schema(kind: RecordKind) -> Value {
+    let t = kind.event_type();
+    let mut fixed = Map::new();
+    fixed.insert(
+        "type".into(),
+        json!({"const": t.as_str(), "x-class": "enum"}),
+    );
+    fixed.insert(
+        "schema_version".into(),
+        json!({"const": t.schema_version(), "x-class": "ver"}),
+    );
+    json!({"type": "object",
+        "properties": {
+            "header": object_schema(HEADER, &fixed),
+            "payload": object_schema(kind.payload(), &Map::new()),
+        },
+        "required": ["header", "payload"],
+        "additionalProperties": false})
+}
+
+/// The JSON Schema of every v3 record, generated from the manifest. Producers in any language
+/// validate their records against it in CI. `additionalProperties` is false here: producers
+/// must not emit a field the manifest lacks, although the ledger tolerates one it did not ask
+/// for (it keeps it in `envelope_extra`).
+pub fn schema() -> Value {
+    let mut defs = Map::new();
+    let mut one_of = Vec::new();
+    for kind in RecordKind::ALL {
+        let name = format!("{}_record", kind.event_type().as_str());
+        one_of.push(json!({"$ref": format!("#/$defs/{name}")}));
+        defs.insert(name, record_schema(*kind));
+    }
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "cloud-platform-events v3 records",
+        "description": "Generated from the field manifest; do not edit.",
+        "oneOf": one_of,
+        "$defs": defs,
+    })
+}
+
+/// [`schema`] as the pretty-printed text committed under `schema/`, with a trailing newline.
+pub fn schema_json() -> String {
+    let mut text = serde_json::to_string_pretty(&schema()).expect("a schema value serializes");
+    text.push('\n');
+    text
+}
+
+fn check_ty(ty: &Ty, v: &Value, path: &str) -> Result<(), String> {
+    let bad = |why: &str| Err(format!("{path}: {why}"));
+    match (ty, v) {
+        (Ty::Uuid, Value::String(s)) => match uuid::Uuid::parse_str(s) {
+            Ok(u) if u.to_string() == *s => Ok(()),
+            _ => bad("not a canonical uuid"),
+        },
+        (Ty::Ts, Value::String(s)) => match s.parse::<jiff::Timestamp>() {
+            Ok(t) if crate::v3::Ts(t).to_string() == *s => Ok(()),
+            _ => bad("not a microsecond UTC timestamp"),
+        },
+        (Ty::Bool, Value::Bool(_)) => Ok(()),
+        (Ty::Int { min, max }, Value::Number(num)) => match num.as_i64() {
+            Some(i) if (*min..=*max).contains(&i) => Ok(()),
+            _ => bad("integer out of range"),
+        },
+        (Ty::Str { max, set }, Value::String(s)) => {
+            if (1..=*max).contains(&s.len()) && set.accepts(s) {
+                Ok(())
+            } else {
+                bad("string outside its length or charset")
+            }
+        }
+        (Ty::Hex(len), Value::String(s)) => {
+            if s.len() == *len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                Ok(())
+            } else {
+                bad("not lowercase hex of the fixed length")
+            }
+        }
+        (Ty::Enum(values), Value::String(s)) => {
+            if values.contains(&s.as_str()) {
+                Ok(())
+            } else {
+                bad("value outside the registry")
+            }
+        }
+        (Ty::Decimal, Value::String(s)) => match s.parse::<i64>() {
+            Ok(i) if i.to_string() == *s => Ok(()),
+            _ => bad("not a canonical decimal i64"),
+        },
+        (Ty::Array { min, max, item }, Value::Array(items)) => {
+            if !(*min..=*max).contains(&items.len()) {
+                return bad("array length out of range");
+            }
+            items
+                .iter()
+                .enumerate()
+                .try_for_each(|(i, e)| check_ty(item, e, &format!("{path}[{i}]")))
+        }
+        (Ty::Object(fields), Value::Object(map)) => check_object(fields, map, path),
+        _ => bad("wrong JSON type"),
+    }
+}
+
+fn check_object(fields: &[Field], map: &Map<String, Value>, path: &str) -> Result<(), String> {
+    if let Some(extra) = map
+        .keys()
+        .find(|k| !fields.iter().any(|f| f.name == k.as_str()))
+    {
+        return Err(format!("{path}.{extra}: field not in the manifest"));
+    }
+    for field in fields {
+        let p = format!("{path}.{}", field.name);
+        match map.get(field.name) {
+            None | Some(Value::Null) if field.nullable => {}
+            None => return Err(format!("{p}: missing")),
+            Some(v) => check_ty(&field.ty, v, &p)?,
+        }
+    }
+    Ok(())
+}
+
+/// Checks a serialized record against the manifest: the header and payload fields, their
+/// types, ranges, charsets and array sizes, the header `type` and `schema_version` for `kind`,
+/// and that no field outside the manifest is present. `Err` names the first offending path.
+pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
+    let Value::Object(top) = record else {
+        return Err("record: not an object".into());
+    };
+    let (Some(Value::Object(header)), Some(Value::Object(payload))) =
+        (top.get("header"), top.get("payload"))
+    else {
+        return Err("record: header and payload objects required".into());
+    };
+    if top.len() != 2 {
+        return Err("record: only header and payload are allowed".into());
+    }
+    check_object(HEADER, header, "header")?;
+    let t = kind.event_type();
+    if header["type"] != t.as_str() || header["schema_version"] != t.schema_version() {
+        return Err("header: type or schema_version does not match the record kind".into());
+    }
+    check_object(kind.payload(), payload, "payload")
+}

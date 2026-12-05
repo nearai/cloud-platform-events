@@ -3,16 +3,21 @@
 //! This crate is the only owner of the envelope and payload types. Producers and the
 //! consumer use it; nobody hand-writes the JSON.
 //!
-//! The v1 and v2 usage messages are the root items below. The v3 schema's identifiers and
-//! money arithmetic live in the public modules [`ids`], [`money`] and [`registry`]. The crate
-//! semver is unrelated to the usage `schema_version` (3).
+//! The v1 and v2 usage messages are the root items below. The v3 schema (identifiers, money,
+//! registries, usage, telemetry and balance-change records, and the field manifest and JSON
+//! Schema generated from it) lives in the public modules [`ids`], [`money`], [`registry`],
+//! [`v3`], [`balance_change`] and [`manifest`]. Its crate semver is unrelated to its usage
+//! `schema_version` (3).
 
+pub mod balance_change;
 mod envelope;
 pub mod ids;
+pub mod manifest;
 pub mod money;
 pub mod registry;
 mod usage;
 mod usage_v2;
+pub mod v3;
 
 pub use envelope::{
     parse_message, EncodeError, EnvelopeError, FailureClass, JsonFault, ParsedMessage, Producer,

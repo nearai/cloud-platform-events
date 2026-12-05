@@ -13,9 +13,19 @@ Shared Rust types for usage reports and versioned message envelopes.
   `lease_id` and the non-UUID scope ids, plus `pos_cmp`, the only order for queue positions.
 - `money`: nano-USD and micro-USD conversions (cost rounds up, capacity floors toward negative
   infinity), meter-line gross, discount and `cost_micro`, in exact integer arithmetic.
-- `registry`: `EventType` and `ScopeKind` so far.
+- `registry`: closed enums, the numeric code tables (`src_kind`, rejection reasons), `ScopeKind`
+  and the `window_id` ranges with `window_kinds`.
+- `v3`: the usage and telemetry records (`header` + `payload`), the `admission` object, and the
+  shared functions `scopes_for`, `topic_for`, `cell_for` and `usage_partition_key`.
+- `balance_change`: the signed change record and `canonical_bytes`, the exact bytes the
+  publisher signs (money fields are decimal strings).
+- `manifest`: the field allow-list (every field has a class; there is no free-text class) and
+  the JSON Schema generated from it, committed as `schema/events-v3.schema.json`. A test
+  regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it.
 
-The derivations have golden vectors in `tests/ids_money.rs`.
+The usage `schema_version` (3) is unrelated to the crate semver. Consumers (ledger, release,
+archive) deploy before producers emit v3 records. Golden vectors and wire fixtures are in
+`tests/ids_money.rs`, `tests/v3_records.rs` and `tests/fixtures/`.
 
 ## Versions
 
