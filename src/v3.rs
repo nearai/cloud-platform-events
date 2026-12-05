@@ -14,11 +14,12 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
-use crate::ids::{dedupe_id, holder_shard, lease_id};
+use crate::ids::{holder_shard, lease_id, MAX_ATTEMPT};
 use crate::money;
 use crate::registry::{
-    AdmissionPath, AdmitStatus, BillingBasis, CacheState, DedupeKind, Env, ErrorType, EventType,
-    Meter, MeterUnit, Outcome, Product, ScopeKind, Service, SigAlg, Tier, UsageStatus, WindowKind,
+    AdmissionPath, AdmitStatus, BillingBasis, CacheState, Env, ErrorType, EventType, Meter,
+    MeterUnit, Outcome, Product, ScopeKind, Service, SigAlg, SignatureAlg, Tier, UsageStatus,
+    WindowKind,
 };
 use crate::usage_v2::{ProviderServiceTier, RequestedServiceTier, StopReason};
 
@@ -109,7 +110,6 @@ pub struct Header {
     #[serde(rename = "type")]
     pub event_type: EventType,
     pub schema_version: u16,
-    pub event_id: Id,
     pub env: Env,
     /// The nil UUID only for unauthenticated telemetry.
     pub org_id: Id,
@@ -124,6 +124,9 @@ pub struct Header {
     pub emitted_at: Ts,
     /// 32 lowercase hex, optional.
     pub trace_id: Option<String>,
+    /// Region the record belongs to, at most 16 bytes (`^[a-z][a-z0-9-]{0,15}$`). Unused in v1.
+    #[serde(default)]
+    pub residency: Option<String>,
 }
 
 /// One scope an admission reserved on: `(kind, id, window_id)` within the event's org.
@@ -134,7 +137,7 @@ pub struct ScopeRef {
     pub window_id: i32,
 }
 
-/// One meter line: a quantity of a meter. Prices come from `price_version`.
+/// One meter line: a quantity of a meter. Prices come from `catalog_version`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeterLine {
     pub meter: Meter,
@@ -170,7 +173,7 @@ pub struct Admission {
     /// The attempt indexes the producer billed in this request. Required when `final`;
     /// absent, release frees only the final's own reservation.
     #[serde(default)]
-    pub billed_attempts: Option<Vec<u32>>,
+    pub billed_attempts: Option<Vec<u16>>,
     /// This attempt's reservation.
     pub est_micro: u64,
     /// Must equal [`UsagePayload::cost_micro`].
@@ -181,14 +184,24 @@ pub struct Admission {
     /// while leases are off.
     #[serde(default)]
     pub holder: Option<String>,
+    /// The attempt whose reservation `admit` made, when it is not this event's own: set on
+    /// attempts dispatched to a later route candidate. Absent means the event's own attempt.
+    #[serde(default)]
+    pub reserved_attempt: Option<u16>,
 }
 
 impl Admission {
-    /// The cross-field rules: a final lists its billed attempts, and an unadmitted event
-    /// lists no scopes.
+    /// The cross-field rules: a final lists its billed attempts, an unadmitted event lists no
+    /// scopes, and every attempt number is at most [`MAX_ATTEMPT`].
     pub fn is_consistent(&self) -> bool {
         (!self.is_final || self.billed_attempts.is_some())
             && (self.path == AdmissionPath::Admitted || self.scopes.is_empty())
+            && self
+                .billed_attempts
+                .iter()
+                .flatten()
+                .chain(&self.reserved_attempt)
+                .all(|a| *a <= MAX_ATTEMPT)
     }
 }
 
@@ -201,14 +214,8 @@ fn one() -> u16 {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsagePayload {
     pub request_id: Id,
-    pub attempt: u32,
-    pub dedupe_kind: DedupeKind,
-    pub dedupe_id: Id,
-    #[serde(default)]
-    pub inference_id: Option<Id>,
-    /// Provider response id, at most 128 printable non-space ASCII bytes. Never logged.
-    #[serde(default)]
-    pub response_id: Option<String>,
+    /// At most [`MAX_ATTEMPT`]. The record is identified by `(org_id, request_id, attempt)`.
+    pub attempt: u16,
     /// The org's home dp at admit.
     pub dp: String,
     #[serde(default)]
@@ -223,7 +230,7 @@ pub struct UsagePayload {
     pub provider_id: Option<String>,
     /// The tier the provider reported; `None` when it reported none.
     #[serde(default)]
-    pub service_tier: Option<ProviderServiceTier>,
+    pub provider_service_tier: Option<ProviderServiceTier>,
     /// The tier the caller requested; `None` when the request named none. Pricing uses it when
     /// the provider reported no tier.
     #[serde(default)]
@@ -238,7 +245,8 @@ pub struct UsagePayload {
     pub parts: u16,
     /// Empty for a `not_billed` final.
     pub meters: Vec<MeterLine>,
-    pub price_version: i64,
+    /// The catalog the attempt was priced from.
+    pub catalog_version: i64,
     /// The producer's gross cost; the ledger recomputes it and its value wins.
     pub gross_nano: i64,
     pub admission: Admission,
@@ -263,15 +271,6 @@ impl UsagePayload {
     pub fn admission_cost_matches(&self) -> bool {
         self.cost_micro() == Some(self.admission.cost_micro)
     }
-
-    /// Whether `dedupe_id` is the one the kind prescribes: derived from `request_id` and
-    /// `attempt` for `v2`, equal to `inference_id` for `legacy_inference_id`.
-    pub fn dedupe_id_matches(&self) -> bool {
-        match self.dedupe_kind {
-            DedupeKind::V2 => self.dedupe_id.0 == dedupe_id(&self.request_id.0, self.attempt),
-            DedupeKind::LegacyInferenceId => self.inference_id == Some(self.dedupe_id),
-        }
-    }
 }
 
 /// A usage event.
@@ -287,7 +286,7 @@ pub struct UsageRecord {
 pub struct TelemetryPayload {
     pub request_id: Id,
     #[serde(default)]
-    pub attempt: Option<u32>,
+    pub attempt: Option<u16>,
     pub dp: String,
     #[serde(default)]
     pub api_key_id: Option<Id>,
@@ -318,6 +317,37 @@ pub struct TelemetryPayload {
 pub struct TelemetryRecord {
     pub header: Header,
     pub payload: TelemetryPayload,
+}
+
+/// Payload of a signature record (`schema_version` 1): one stored response signature, for one
+/// algorithm of the served attempt. The signature, signed text and address are kept exactly as
+/// received. The signed text holds hashes, never request or response content. The record is
+/// identified by `(org_id, request_id, attempt, alg)`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignaturePayload {
+    pub request_id: Id,
+    /// The served attempt, at most [`MAX_ATTEMPT`].
+    pub attempt: u16,
+    pub alg: SignatureAlg,
+    /// The id the response body carries, at most 128 bytes.
+    pub chat_id: String,
+    /// `model:sha256(request):sha256(response)`, verbatim, at most 320 bytes.
+    pub text: String,
+    /// Verbatim, at most 512 bytes.
+    pub signature: String,
+    /// Signing address, verbatim, at most 128 bytes.
+    pub signing_address: String,
+    /// Who signed, `model` or `gateway`, at most 16 bytes.
+    pub signature_kind: String,
+    /// Set once by the producer when it builds the record.
+    pub created_at: Ts,
+}
+
+/// A signature record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureRecord {
+    pub header: Header,
+    pub payload: SignaturePayload,
 }
 
 /// The scopes of an event that carries none (an unadmitted one): org at window 0, then, when
@@ -395,6 +425,11 @@ pub fn holder_ignored(admission: &Admission, leases_enabled: bool) -> bool {
         .holder
         .as_deref()
         .is_some_and(|h| !leases_enabled || holder_shard(h).is_none())
+}
+
+/// `partition_key` of a signature record: `org_id ":" request_id`.
+pub fn signature_partition_key(org_id: &Uuid, request_id: &Uuid) -> String {
+    format!("{org_id}:{request_id}")
 }
 
 /// `partition_key` of a usage event: `org_id`, or `org_id:<n>` when leases are on and the

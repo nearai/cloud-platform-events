@@ -14,7 +14,7 @@ rule that binds this crate is stated there or here.
 
 | Owner | Owns | Interface others use | Never does |
 |---|---|---|---|
-| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types. The v3 schema is in the public modules `ids`, `money`, `registry`, `v3`, `balance_change` and `manifest`; a v3 record is read with `manifest::decode`, not `parse_message` | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json`, `uuid` |
+| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types. The v3 schema is in the public modules `ids`, `money`, `registry`, `v3`, `balance_change` and `manifest`, and the `admit` call's wire types in `admit`; a v3 record is read with `manifest::decode`, not `parse_message` | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json`, `uuid` |
 | cloud-api, the request type (`crates/api/src/routes/usage.rs`) | Its own HTTP request type and the HTTP body builder | The same JSON value (field names, types and values), checked by a contract test | Changing the payload here without the contract test |
 
 The crate has no other owner. A second type with the same meaning elsewhere is a finding.
@@ -103,7 +103,8 @@ position, never the input text.
 | Tolerant reader (versions 1 and 2) | Unknown fields are ignored; unknown `type` and `v` are reported, not errors; unknown producers map to `Other`; missing required fields and non-JSON are rejected | `tests/roundtrip.rs`, `tests/roundtrip_v2.rs` |
 | Contract with cloud-api | The payload's serialised body has the same shape as cloud-api's `/v1/internal/usage` body | `tests/roundtrip.rs` and `tests/roundtrip_v2.rs` (`body_matches_cloud_api_shape`), fixtures in `tests/fixtures/` |
 | v3 identifiers and money | Golden vectors for id derivations, position order and money arithmetic | `tests/ids_money.rs` |
-| v3 records | Wire fixtures round-trip; strict decode refuses unknown fields and duplicate keys | `tests/v3_records.rs` |
+| v3 records | Wire fixtures (usage, signature) round-trip; strict decode refuses unknown fields, duplicate keys and attempts above 32767 | `tests/v3_records.rs` |
+| admit wire types | Body shapes, route rules, error codes and their HTTP statuses | `tests/admit.rs` |
 | v3 registries | Stored numeric codes and window ranges stay fixed | `tests/registry.rs` |
 | v3 schema | The committed `schema/events-v3.schema.json` equals the schema generated from the manifest (`UPDATE_SCHEMA=1 cargo test` rewrites it) | `src/manifest.rs` |
 

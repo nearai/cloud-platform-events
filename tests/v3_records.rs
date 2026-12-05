@@ -21,11 +21,10 @@ const ORG: &str = "11111111-2222-4333-8444-555555555555";
 const KEY: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const REQ: &str = "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b";
 
-fn header(t: EventType, event_id: Uuid) -> Header {
+fn header(t: EventType) -> Header {
     Header {
         event_type: t,
         schema_version: t.schema_version(),
-        event_id: event_id.into(),
         env: Env::Staging,
         org_id: u(ORG).into(),
         partition_key: ORG.into(),
@@ -39,29 +38,25 @@ fn header(t: EventType, event_id: Uuid) -> Header {
         occurred_at: ts("2026-12-05T10:11:12.123456Z"),
         emitted_at: ts("2026-12-05T10:11:12.234567Z"),
         trace_id: None,
+        residency: None,
     }
 }
 
 fn usage() -> UsageRecord {
     let req = u(REQ);
-    let dedupe = dedupe_id(&req, 2);
     let at = ts("2026-12-05T10:11:12.123456Z");
     UsageRecord {
-        header: header(EventType::Usage, usage_event_id(&u(ORG), &dedupe)),
+        header: header(EventType::Usage),
         payload: UsagePayload {
             request_id: req.into(),
             attempt: 2,
-            dedupe_kind: DedupeKind::V2,
-            dedupe_id: dedupe.into(),
-            inference_id: None,
-            response_id: Some("chatcmpl-abc123".into()),
             dp: "dp1".into(),
             api_key_id: Some(u(KEY).into()),
             workspace_id: None,
             product: Product::Chat,
             model_id: "deepseek-ai/DeepSeek-V3.1".into(),
             provider_id: Some("prov-1".into()),
-            service_tier: Some(cloud_platform_events::ProviderServiceTier::Default),
+            provider_service_tier: Some(cloud_platform_events::ProviderServiceTier::Default),
             requested_service_tier: Some(cloud_platform_events::RequestedServiceTier::Priority),
             stop_reason: Some(cloud_platform_events::StopReason::Stop),
             status: UsageStatus::Ok,
@@ -80,7 +75,7 @@ fn usage() -> UsageRecord {
                     unit: MeterUnit::Token,
                 },
             ],
-            price_version: 7,
+            catalog_version: 7,
             gross_nano: 1_234_567,
             admission: Admission {
                 path: AdmissionPath::Admitted,
@@ -91,6 +86,7 @@ fn usage() -> UsageRecord {
                 cost_micro: 1_235,
                 scopes: scopes_for(&u(ORG), Some(&u(KEY)), at),
                 holder: None,
+                reserved_attempt: Some(1),
             },
             receipt: None,
             ttft_ms: Some(180),
@@ -101,10 +97,7 @@ fn usage() -> UsageRecord {
 }
 
 fn telemetry() -> TelemetryRecord {
-    let mut h = header(
-        EventType::Telemetry,
-        u("f7da6e0d-0035-51d3-9f98-253502658b6d"),
-    );
+    let mut h = header(EventType::Telemetry);
     h.org_id = Uuid::nil().into();
     h.partition_key = REQ.into();
     TelemetryRecord {
@@ -157,11 +150,33 @@ fn balance_change() -> BalanceChangeRecord {
             sig: "c2ln".into(),
         }),
     };
-    let id = payload.expected_event_id(&u(ORG)).unwrap();
-    let mut h = header(EventType::BalanceChange, id);
+    let mut h = header(EventType::BalanceChange);
     h.env = Env::Prod;
     h.producer.service = Service::CpService;
     BalanceChangeRecord { header: h, payload }
+}
+
+fn signature() -> SignatureRecord {
+    let mut h = header(EventType::Signature);
+    h.partition_key = signature_partition_key(&u(ORG), &u(REQ));
+    SignatureRecord {
+        header: h,
+        payload: SignaturePayload {
+            request_id: u(REQ).into(),
+            attempt: 1,
+            alg: SignatureAlg::Ecdsa,
+            chat_id: "chatcmpl-abc123".into(),
+            text: format!(
+                "deepseek-ai/DeepSeek-V3.1:{}:{}",
+                "a".repeat(64),
+                "b".repeat(64)
+            ),
+            signature: "0x1f2e3d4c".into(),
+            signing_address: "0xAbC123".into(),
+            signature_kind: "model".into(),
+            created_at: ts("2026-12-05T10:11:12.123456Z"),
+        },
+    }
 }
 
 fn value<T: serde::Serialize>(t: &T) -> Value {
@@ -187,28 +202,27 @@ fn usage_record_has_the_frozen_wire_shape() {
 #[test]
 fn derived_fields_are_checkable_by_the_consumer() {
     let mut p = usage().payload;
-    assert!(p.dedupe_id_matches());
     assert_eq!(p.cost_micro(), Some(1_235));
     assert!(p.admission_cost_matches());
     assert!(p.admission.is_consistent());
 
     p.admission.cost_micro = 1_234;
     assert!(!p.admission_cost_matches());
-    p.attempt = 3;
-    assert!(!p.dedupe_id_matches());
-
-    // Legacy dedupe ids are the inference id.
-    let inference = u("22222222-3333-4444-8555-666666666666");
-    p.dedupe_kind = DedupeKind::LegacyInferenceId;
-    p.inference_id = Some(inference.into());
-    p.dedupe_id = inference.into();
-    assert!(p.dedupe_id_matches());
-
     p.admission.billed_attempts = None;
     assert!(
         !p.admission.is_consistent(),
         "a final lists its billed attempts"
     );
+    p.admission.billed_attempts = Some(vec![0, 32_768]);
+    assert!(
+        !p.admission.is_consistent(),
+        "an attempt number stays within 32767"
+    );
+    p.admission.billed_attempts = Some(vec![0, 32_767]);
+    assert!(p.admission.is_consistent());
+    p.admission.reserved_attempt = Some(40_000);
+    assert!(!p.admission.is_consistent());
+    p.admission.reserved_attempt = None;
     p.admission.is_final = false;
     p.admission.path = AdmissionPath::Unadmitted;
     assert!(
@@ -296,13 +310,9 @@ fn balance_change_signs_sorted_bytes_that_survive_added_fields() {
     other.payload.ver += 1;
     assert_ne!(other.canonical_bytes(), record.canonical_bytes());
 
-    // The signed record round trips with its sig; the event id follows the scope and ver.
+    // The signed record round trips with its sig.
     let back: BalanceChangeRecord = serde_json::from_value(value(&record)).unwrap();
     assert_eq!(back, record);
-    assert_eq!(
-        back.header.event_id.0,
-        u("ec16165a-6266-50ba-8c51-4f06425cfa54")
-    );
 
     // Money strings must be canonical decimals.
     for bad in ["+5", "007", "-0", "1e3", "5 ", "9223372036854775808"] {
@@ -376,7 +386,7 @@ fn a_record_without_a_requested_tier_decodes_to_none() {
     };
     assert_eq!(rec.payload.requested_service_tier, None);
     assert_eq!(
-        rec.payload.service_tier,
+        rec.payload.provider_service_tier,
         Some(cloud_platform_events::ProviderServiceTier::Default)
     );
 }
@@ -409,13 +419,11 @@ fn decode_is_strict() {
         with(&usage_bytes, &|v| v["header"]["type"] = json!("telemetry")),
         manifest::DecodeError::Manifest(_)
     ));
-    // `signature` has no payload manifest; an unknown type is refused outright.
-    for t in ["signature", "other"] {
-        assert_eq!(
-            with(&usage_bytes, &|v| v["header"]["type"] = json!(t)),
-            manifest::DecodeError::Type
-        );
-    }
+    // An unknown type is refused outright.
+    assert_eq!(
+        with(&usage_bytes, &|v| v["header"]["type"] = json!("other")),
+        manifest::DecodeError::Type
+    );
     // A balance change must be signed.
     assert!(matches!(
         with(&bc_bytes, &|v| {
@@ -449,24 +457,6 @@ fn a_repeated_object_key_is_refused_at_any_depth() {
     assert_eq!(
         manifest::decode(dup_nested.as_bytes()),
         Err(manifest::DecodeError::Json)
-    );
-}
-
-#[test]
-fn an_odd_response_id_never_costs_the_record() {
-    for raw in ["resp=1", "a/b", "two words", &"x".repeat(129), ""] {
-        assert_eq!(manifest::normalize_response_id(raw), None, "{raw:?}");
-        let mut v = value(&usage());
-        v["payload"]["response_id"] = json!(raw);
-        let Ok(manifest::Record::Usage(rec)) = manifest::decode(&serde_json::to_vec(&v).unwrap())
-        else {
-            panic!("record refused for {raw:?}");
-        };
-        assert_eq!(rec.payload.response_id, None);
-    }
-    assert_eq!(
-        manifest::normalize_response_id("chatcmpl-abc123").as_deref(),
-        Some("chatcmpl-abc123")
     );
 }
 
@@ -562,7 +552,6 @@ fn schema_has_no_free_text_field() {
     let fields = [
         ("header", "partition_key"),
         ("header", "producer_host_id"),
-        ("payload", "response_id"),
         ("payload", "model_id"),
         ("payload", "provider_id"),
         ("payload", "dp"),
@@ -578,4 +567,66 @@ fn schema_has_no_free_text_field() {
         }
     }
     manifest::conforms(RecordKind::Usage, &v).unwrap();
+}
+
+#[test]
+fn signature_record_has_the_frozen_wire_shape() {
+    let expected = std::fs::read_to_string("tests/fixtures/signature_v1.json").unwrap();
+    let record = signature();
+    assert_eq!(serde_json::to_string(&record).unwrap(), expected.trim_end());
+    assert_eq!(
+        manifest::decode(expected.trim_end().as_bytes()),
+        Ok(manifest::Record::Signature(Box::new(record.clone())))
+    );
+    assert!(record.header.partition_key.len() <= 80);
+
+    let v = value(&record);
+    for (field, bad) in [
+        ("text", "two words"),
+        ("signature", "has space"),
+        ("chat_id", "https://h.example/x"),
+        ("alg", "rsa"),
+        ("attempt", "1"),
+    ] {
+        let mut w = v.clone();
+        w["payload"][field] = json!(bad);
+        assert!(
+            manifest::conforms(RecordKind::Signature, &w).is_err(),
+            "{field}"
+        );
+    }
+    let mut w = v.clone();
+    w["payload"]["attempt"] = json!(32_768);
+    assert!(manifest::conforms(RecordKind::Signature, &w).is_err());
+}
+
+#[test]
+fn attempts_are_bounded_and_residency_is_optional() {
+    for bad in [32_768, 65_536] {
+        let mut v = value(&usage());
+        v["payload"]["attempt"] = json!(bad);
+        assert!(manifest::conforms(RecordKind::Usage, &v).is_err(), "{bad}");
+    }
+    let mut v = value(&usage());
+    v["payload"]["admission"]["reserved_attempt"] = json!(32_768);
+    assert!(manifest::conforms(RecordKind::Usage, &v).is_err());
+    let mut v = value(&usage());
+    v["header"]["residency"] = json!("eu-west");
+    manifest::conforms(RecordKind::Usage, &v).unwrap();
+    v["header"]["residency"] = json!("EU West");
+    assert!(manifest::conforms(RecordKind::Usage, &v).is_err());
+    for gone in [
+        "event_id",
+        "dedupe_id",
+        "inference_id",
+        "response_id",
+        "dedupe_kind",
+    ] {
+        let mut v = value(&usage());
+        v["header"][gone] = json!("x");
+        assert!(manifest::conforms(RecordKind::Usage, &v).is_err());
+        let mut v = value(&usage());
+        v["payload"][gone] = json!("x");
+        assert!(manifest::conforms(RecordKind::Usage, &v).is_err());
+    }
 }

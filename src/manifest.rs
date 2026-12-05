@@ -10,13 +10,15 @@
 use serde_json::{json, Map, Value};
 
 use crate::balance_change::BalanceChangeRecord;
+use crate::ids::MAX_ATTEMPT;
 use crate::money::MAX_JSON_INT;
 use crate::registry::{
-    AdmissionPath, AdmitStatus, BillingBasis, CacheState, DedupeKind, Env, ErrorType, EventType,
-    Meter, MeterUnit, Outcome, Product, Service, SigAlg, Tier, UsageStatus,
+    AdmissionPath, AdmitStatus, BillingBasis, CacheState, Env, ErrorType, EventType, Meter,
+    MeterUnit, Outcome, Product, Service, SigAlg, SignatureAlg, Tier, UsageStatus,
 };
 use crate::v3::{
-    TelemetryRecord, UsageRecord, MAX_BILLED_ATTEMPTS, MAX_METERS, MAX_RECORD_BYTES, MAX_SCOPES,
+    SignatureRecord, TelemetryRecord, UsageRecord, MAX_BILLED_ATTEMPTS, MAX_METERS,
+    MAX_RECORD_BYTES, MAX_SCOPES,
 };
 
 /// What a field is. There is deliberately no variant for free text.
@@ -64,7 +66,7 @@ impl Class {
 /// beyond `:`, `/` and `@`, so a sentence or a query string never fits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharSet {
-    /// A producer, key or provider-response identifier: `^[A-Za-z0-9][A-Za-z0-9._:-]*$`.
+    /// A producer or key identifier: `^[A-Za-z0-9][A-Za-z0-9._:-]*$`.
     Ident,
     /// A catalog id (model, provider): an `Ident` that may also use `/`, `@` and `+`.
     CatalogId,
@@ -76,6 +78,8 @@ pub enum CharSet {
     Holder,
     /// Standard padded base64.
     Base64,
+    /// A signature or address kept as received: `^[A-Za-z0-9+/=._:@-]+$`.
+    Opaque,
 }
 
 impl CharSet {
@@ -86,6 +90,7 @@ impl CharSet {
             Self::PartitionKey => "^[0-9a-f:-]+$",
             Self::Dp => "^[a-z][a-z0-9-]{0,15}$",
             Self::Holder => "^[a-z][a-z0-9-]{0,15}(:(0|[1-9][0-9]{0,5}))?$",
+            Self::Opaque => "^[A-Za-z0-9+/=._:@-]+$",
             Self::Base64 => {
                 "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$"
             }
@@ -107,6 +112,9 @@ impl CharSet {
                 .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f' | b':' | b'-')),
             Self::Dp => crate::ids::is_dp(s),
             Self::Holder => crate::ids::holder_shard(s).is_some(),
+            Self::Opaque => b
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || b"+/=._:@-".contains(c)),
             Self::Base64 => {
                 let body = s.trim_end_matches('=');
                 b.len() & 3 == 0
@@ -194,8 +202,13 @@ const fn string(max: usize, set: CharSet) -> Ty {
 }
 
 const U32: Ty = int(0, u32::MAX as i64);
+const ATTEMPT: Ty = int(0, MAX_ATTEMPT as i64);
 const SAFE: Ty = int(0, MAX_JSON_INT);
 const SIGNED_SAFE: Ty = int(-MAX_JSON_INT, MAX_JSON_INT);
+const RESIDENCY: Ty = Ty::Str {
+    max: 16,
+    set: CharSet::Dp,
+};
 const DP: Ty = Ty::Str {
     max: 16,
     set: CharSet::Dp,
@@ -229,7 +242,6 @@ const PRODUCER: &[Field] = &[
 pub const HEADER: &[Field] = &[
     f("type", Ty::Enum(EventType::NAMES), Class::Enum),
     f("schema_version", int(1, u16::MAX as i64), Class::Ver),
-    f("event_id", Ty::Uuid, Class::Id),
     f("env", Ty::Enum(Env::NAMES), Class::Enum),
     f("org_id", Ty::Uuid, Class::Id),
     f(
@@ -242,6 +254,7 @@ pub const HEADER: &[Field] = &[
     f("occurred_at", Ty::Ts, Class::Ts),
     f("emitted_at", Ty::Ts, Class::Ts),
     n("trace_id", Ty::Hex(32), Class::Id),
+    n("residency", RESIDENCY, Class::Id),
 ];
 
 const SCOPE: &[Field] = &[
@@ -269,7 +282,7 @@ const ADMISSION: &[Field] = &[
         Ty::Array {
             min: 0,
             max: MAX_BILLED_ATTEMPTS,
-            item: &U32,
+            item: &ATTEMPT,
         },
         Class::Count,
     ),
@@ -292,6 +305,7 @@ const ADMISSION: &[Field] = &[
         },
         Class::Id,
     ),
+    n("reserved_attempt", ATTEMPT, Class::Count),
 ];
 
 const RECEIPT: &[Field] = &[
@@ -316,18 +330,18 @@ const RECEIPT: &[Field] = &[
 /// Usage payload fields (`schema_version` 3).
 pub const USAGE: &[Field] = &[
     f("request_id", Ty::Uuid, Class::Id),
-    f("attempt", U32, Class::Count),
-    f("dedupe_kind", Ty::Enum(DedupeKind::NAMES), Class::Enum),
-    f("dedupe_id", Ty::Uuid, Class::Id),
-    n("inference_id", Ty::Uuid, Class::Id),
-    n("response_id", string(128, CharSet::Ident), Class::Id),
+    f("attempt", ATTEMPT, Class::Count),
     f("dp", DP, Class::Id),
     n("api_key_id", Ty::Uuid, Class::Id),
     n("workspace_id", Ty::Uuid, Class::Id),
     f("product", Ty::Enum(Product::NAMES), Class::Enum),
     f("model_id", string(128, CharSet::CatalogId), Class::Id),
     n("provider_id", string(64, CharSet::CatalogId), Class::Id),
-    n("service_tier", Ty::Enum(SERVICE_TIERS), Class::Enum),
+    n(
+        "provider_service_tier",
+        Ty::Enum(SERVICE_TIERS),
+        Class::Enum,
+    ),
     n(
         "requested_service_tier",
         Ty::Enum(REQUESTED_SERVICE_TIERS),
@@ -347,7 +361,7 @@ pub const USAGE: &[Field] = &[
         },
         Class::Count,
     ),
-    f("price_version", SAFE, Class::Ver),
+    f("catalog_version", SAFE, Class::Ver),
     f("gross_nano", SAFE, Class::Money),
     obj("admission", ADMISSION),
     Field {
@@ -364,7 +378,7 @@ pub const USAGE: &[Field] = &[
 /// Telemetry payload fields (`schema_version` 1).
 pub const TELEMETRY: &[Field] = &[
     f("request_id", Ty::Uuid, Class::Id),
-    n("attempt", U32, Class::Count),
+    n("attempt", ATTEMPT, Class::Count),
     f("dp", DP, Class::Id),
     n("api_key_id", Ty::Uuid, Class::Id),
     n("workspace_id", Ty::Uuid, Class::Id),
@@ -387,6 +401,19 @@ pub const TELEMETRY: &[Field] = &[
         Class::Count,
     ),
     f("cache", Ty::Enum(CacheState::NAMES), Class::Enum),
+];
+
+/// Signature payload fields (`schema_version` 1).
+pub const SIGNATURE: &[Field] = &[
+    f("request_id", Ty::Uuid, Class::Id),
+    f("attempt", ATTEMPT, Class::Count),
+    f("alg", Ty::Enum(SignatureAlg::NAMES), Class::Enum),
+    f("chat_id", string(128, CharSet::Ident), Class::Id),
+    f("text", string(320, CharSet::CatalogId), Class::Digest),
+    f("signature", string(512, CharSet::Opaque), Class::Digest),
+    f("signing_address", string(128, CharSet::Opaque), Class::Id),
+    f("signature_kind", string(16, CharSet::Ident), Class::Enum),
+    f("created_at", Ty::Ts, Class::Ts),
 ];
 
 const BC_SIG: &[Field] = &[
@@ -434,6 +461,7 @@ pub const BALANCE_CHANGE: &[Field] = &[
 pub enum RecordKind {
     Usage,
     Telemetry,
+    Signature,
     BalanceChange,
 }
 
@@ -442,6 +470,7 @@ impl RecordKind {
     pub const ALL: &'static [RecordKind] = &[
         RecordKind::Usage,
         RecordKind::Telemetry,
+        RecordKind::Signature,
         RecordKind::BalanceChange,
     ];
 
@@ -450,6 +479,7 @@ impl RecordKind {
         match self {
             Self::Usage => EventType::Usage,
             Self::Telemetry => EventType::Telemetry,
+            Self::Signature => EventType::Signature,
             Self::BalanceChange => EventType::BalanceChange,
         }
     }
@@ -459,6 +489,7 @@ impl RecordKind {
         match self {
             Self::Usage => USAGE,
             Self::Telemetry => TELEMETRY,
+            Self::Signature => SIGNATURE,
             Self::BalanceChange => BALANCE_CHANGE,
         }
     }
@@ -739,6 +770,7 @@ fn parse_strict(bytes: &[u8]) -> Option<Value> {
 pub enum Record {
     Usage(Box<UsageRecord>),
     Telemetry(Box<TelemetryRecord>),
+    Signature(Box<SignatureRecord>),
     BalanceChange(Box<BalanceChangeRecord>),
 }
 
@@ -750,40 +782,25 @@ pub enum DecodeError {
     TooLarge,
     /// Not JSON, or an object repeats a key.
     Json,
-    /// The header `type` is missing, or has no payload manifest (`signature`).
+    /// The header `type` is missing or unknown.
     Type,
     /// Outside the manifest; the string is the first offending path.
     Manifest(String),
 }
 
-const RESPONSE_ID_MAX: usize = 128;
-
-/// A provider response id as the record carries it: `None` unless it fits the `response_id`
-/// field (1 to 128 bytes of the ident charset). Producers build the field with this; a cosmetic
-/// id never costs a usage record.
-pub fn normalize_response_id(raw: &str) -> Option<String> {
-    ((1..=RESPONSE_ID_MAX).contains(&raw.len()) && CharSet::Ident.accepts(raw))
-        .then(|| raw.to_owned())
-}
-
 /// The one strict decoder: size bound, JSON (a repeated object key is refused), the header `type` selecting the kind, then
 /// [`conforms`] (so the wrong `type` or `schema_version` for the kind, an out-of-charset
 /// string, a missing required field such as a balance-change `sig`, or an unknown field is
-/// refused), and only then the typed record. The exception is a usage `response_id` outside
-/// its charset or length: it is cosmetic, so it is dropped (read as absent), not refused.
+/// refused), and only then the typed record.
 pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(DecodeError::TooLarge);
     }
-    let mut value = parse_strict(bytes).ok_or(DecodeError::Json)?;
-    if let Some(Value::String(id)) = value.pointer("/payload/response_id") {
-        if normalize_response_id(id).is_none() {
-            value["payload"]["response_id"] = Value::Null;
-        }
-    }
+    let value = parse_strict(bytes).ok_or(DecodeError::Json)?;
     let kind = match value["header"]["type"].as_str() {
         Some("usage") => RecordKind::Usage,
         Some("telemetry") => RecordKind::Telemetry,
+        Some("signature") => RecordKind::Signature,
         Some("balance_change") => RecordKind::BalanceChange,
         _ => return Err(DecodeError::Type),
     };
@@ -794,6 +811,9 @@ pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
         RecordKind::Usage => Record::Usage(Box::new(serde_json::from_value(value).map_err(typed)?)),
         RecordKind::Telemetry => {
             Record::Telemetry(Box::new(serde_json::from_value(value).map_err(typed)?))
+        }
+        RecordKind::Signature => {
+            Record::Signature(Box::new(serde_json::from_value(value).map_err(typed)?))
         }
         RecordKind::BalanceChange => {
             Record::BalanceChange(Box::new(serde_json::from_value(value).map_err(typed)?))

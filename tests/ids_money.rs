@@ -19,31 +19,21 @@ fn identifiers_match_golden_vectors() {
     let key = u("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     let lot = u("99999999-8888-4777-8666-555555555555");
 
-    let dedupe = dedupe_id(&req, 2);
-    assert_eq!(dedupe, u("7b1f2234-7775-50e7-aff9-f7136e72cd5d"));
     assert_eq!(
-        usage_event_id(&org, &dedupe),
-        u("4624dd70-f231-55a9-a0cb-18c9432bffde")
+        entry_id(1, &req, 2, 1, Some(&lot), 2),
+        u("00c57c28-657e-58da-b102-ca2f3bc32c07")
     );
     assert_eq!(
-        telemetry_event_id(&org, &req, None),
-        u("f7da6e0d-0035-51d3-9f98-253502658b6d")
+        entry_id(1, &req, 2, 1, None, 2),
+        u("28114e43-9ad2-5ceb-8bc8-a63d511c904b")
     );
     assert_eq!(
-        telemetry_event_id(&org, &req, Some(3)),
-        u("f2de4953-f2dd-56d3-a252-3d2766ef64ee")
+        legacy_row_request_id(&u("22222222-3333-4444-8555-666666666666")),
+        u("888d1240-41a7-59af-a2c3-cedce3c2c331")
     );
     assert_eq!(
-        signature_event_id(&org, &u("22222222-3333-4444-8555-666666666666"), 2),
-        u("bfb232d8-89a9-5bea-9366-05bbde522c05")
-    );
-    assert_eq!(
-        entry_id(&dedupe, 1, Some(&lot), 2),
-        u("a70cad83-21cd-5051-a4c6-bd59af33727b")
-    );
-    assert_eq!(
-        entry_id(&dedupe, 1, None, 2),
-        u("83ba1178-74bb-5dcf-813c-a36736de3138")
+        legacy_message_request_id("abc-123"),
+        u("47dac2d5-d353-5192-97d8-ad021bc82f56")
     );
     assert_eq!(
         lease_id(&org, "dp1", "dp2:3", ScopeKind::KEY, &key, 20261205),
@@ -52,10 +42,6 @@ fn identifiers_match_golden_vectors() {
 
     let model = model_scope_id("deepseek-ai/DeepSeek-V3.1");
     assert_eq!(model, u("ef83c643-d28a-5e30-acf2-5f801aeb8c56"));
-    assert_eq!(
-        balance_change_event_id(&org, "dp1", ScopeKind::MODEL, &model, 202612, 42),
-        u("ec16165a-6266-50ba-8c51-4f06425cfa54")
-    );
     assert_eq!(
         tag_scope_id("env.team-a", "prod:eu").unwrap(),
         u("86b3bf6b-7094-5577-81a1-b25a3d09dedf")

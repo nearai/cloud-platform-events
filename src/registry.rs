@@ -55,6 +55,11 @@ wire_enum! {
 }
 
 wire_enum! {
+    /// Algorithm of a stored response signature, as the engine reported it.
+    SignatureAlg { Ecdsa = "ecdsa", Ed25519 = "ed25519" }
+}
+
+wire_enum! {
     /// Deployment environment.
     Env { Prod = "prod", Staging = "staging", Dev = "dev" }
 }
@@ -68,11 +73,6 @@ wire_enum! {
         CpService = "cp_service",
         LegacyWorker = "legacy_worker",
     }
-}
-
-wire_enum! {
-    /// How `dedupe_id` was derived.
-    DedupeKind { V2 = "v2", LegacyInferenceId = "legacy_inference_id" }
 }
 
 wire_enum! {
@@ -253,6 +253,8 @@ pub enum ReasonCode {
     OrgUnknown = 9,
     WrittenOff = 10,
     CostMismatch = 11,
+    /// The record was already booked from a legacy-format message.
+    LegacyBooked = 12,
 }
 
 impl ReasonCode {
@@ -275,6 +277,7 @@ impl ReasonCode {
             9 => Self::OrgUnknown,
             10 => Self::WrittenOff,
             11 => Self::CostMismatch,
+            12 => Self::LegacyBooked,
             _ => return None,
         })
     }

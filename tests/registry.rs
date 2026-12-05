@@ -94,3 +94,11 @@ fn numeric_registries_keep_their_stored_codes() {
         ]
     );
 }
+
+#[test]
+fn reason_codes_stay_fixed() {
+    assert_eq!(ReasonCode::CostMismatch.code(), 11);
+    assert_eq!(ReasonCode::LegacyBooked.code(), 12);
+    assert_eq!(ReasonCode::from_code(12), Some(ReasonCode::LegacyBooked));
+    assert_eq!(ReasonCode::from_code(13), None);
+}

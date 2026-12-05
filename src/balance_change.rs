@@ -7,9 +7,7 @@
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
-use uuid::Uuid;
 
-use crate::ids::balance_change_event_id;
 use crate::registry::{ScopeKind, SigAlg};
 use crate::v3::{Header, Id};
 
@@ -76,22 +74,6 @@ pub struct BalanceChangePayload {
     /// Absent only while the record is being built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sig: Option<BalanceChangeSig>,
-}
-
-impl BalanceChangePayload {
-    /// The `event_id` the header of this record must carry:
-    /// `UUIDv5(NS_EVENTS, "balance_change:" org_id ":" scope_key ":" ver)`.
-    pub fn expected_event_id(&self, org_id: &Uuid) -> Option<Uuid> {
-        let ver = u64::try_from(self.ver).ok()?;
-        Some(balance_change_event_id(
-            org_id,
-            &self.dp,
-            self.scope_kind,
-            &self.scope_id.0,
-            self.window_id,
-            ver,
-        ))
-    }
 }
 
 /// A balance-change event.

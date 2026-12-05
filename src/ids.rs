@@ -8,91 +8,52 @@ use std::cmp::Ordering;
 
 use uuid::Uuid;
 
-use crate::registry::{EventType, ScopeKind};
+use crate::registry::ScopeKind;
 
-/// Namespace of `dedupe_id`.
-pub const NS_USAGE_V2: Uuid = Uuid::from_u128(0x3f6c1d2e_8a4b_4f7e_9c1d_5b2a7e9f0c13);
-/// Namespace of `event_id` (usage, telemetry, signature, balance_change).
-pub const NS_EVENTS: Uuid = Uuid::from_u128(0xa7d4e2b1_6c3f_4a8e_b5d9_1e0f2c7a9b46);
 /// Namespace of the non-UUID scope ids.
 pub const NS_SCOPE: Uuid = Uuid::from_u128(0x5e9b0c41_2d7a_4e3f_8b6c_9a1f0d2e7c58);
 /// Namespace of `entry_id`.
 pub const NS_LEDGER_ENTRY: Uuid = Uuid::from_u128(0xc18f7a3d_4b2e_4d9c_a6e1_7f0b3c5d2a94);
 /// Namespace of `lease_id`.
 pub const NS_LEASE: Uuid = Uuid::from_u128(0x6b2e9d14_7c3a_4f58_a1d6_3e8c0b9f5a27);
+/// Namespace of the `request_id` given to a legacy record that has none.
+pub const NS_LEGACY: Uuid = Uuid::from_u128(0x9d3a6f02_1b7e_4c58_8e4d_2f6a0c9b7e13);
+
+/// The most any attempt number may be: the wire type is `u16`, the stored type `smallint`.
+pub const MAX_ATTEMPT: u16 = 32_767;
 
 fn v5(namespace: &Uuid, name: &str) -> Uuid {
     Uuid::new_v5(namespace, name.as_bytes())
 }
 
-/// `dedupe_id` of a `v2` usage event: `UUIDv5(NS_USAGE_V2, lower(request_id) ":" attempt)`.
-pub fn dedupe_id(request_id: &Uuid, attempt: u32) -> Uuid {
-    v5(&NS_USAGE_V2, &format!("{request_id}:{attempt}"))
-}
-
-/// `event_id`: `UUIDv5(NS_EVENTS, type ":" org_id ":" subject ":" seq)`. Callers use the typed
-/// helpers below, so a subject is always built the one way its event type prescribes.
-fn event_id(event_type: EventType, org_id: &Uuid, subject: &str, seq: u64) -> Uuid {
-    v5(
-        &NS_EVENTS,
-        &format!("{}:{org_id}:{subject}:{seq}", event_type.as_str()),
-    )
-}
-
-/// `event_id` of a usage event: subject = `dedupe_id`, seq 0.
-pub fn usage_event_id(org_id: &Uuid, dedupe_id: &Uuid) -> Uuid {
-    event_id(EventType::Usage, org_id, &dedupe_id.to_string(), 0)
-}
-
-/// `event_id` of a telemetry event: subject = `request_id`, seq = attempt (0 when there is none).
-pub fn telemetry_event_id(org_id: &Uuid, request_id: &Uuid, attempt: Option<u32>) -> Uuid {
-    event_id(
-        EventType::Telemetry,
-        org_id,
-        &request_id.to_string(),
-        u64::from(attempt.unwrap_or(0)),
-    )
-}
-
-/// `event_id` of a signature record: subject = `inference_id`, seq = rank.
-pub fn signature_event_id(org_id: &Uuid, inference_id: &Uuid, rank: u32) -> Uuid {
-    event_id(
-        EventType::Signature,
-        org_id,
-        &inference_id.to_string(),
-        u64::from(rank),
-    )
-}
-
-/// `event_id` of a balance change: subject = [`scope_key`], seq = `ver`.
-pub fn balance_change_event_id(
-    org_id: &Uuid,
-    dp: &str,
-    kind: ScopeKind,
-    scope_id: &Uuid,
-    window_id: i32,
-    ver: u64,
+/// `entry_id`:
+/// `UUIDv5(NS_LEDGER_ENTRY, source_kind "|" request_id "|" attempt "|" credit_type "|" lot "|" phase)`,
+/// where `lot` is the lot id, or `-` when the entry has none.
+pub fn entry_id(
+    source_kind: i16,
+    request_id: &Uuid,
+    attempt: u16,
+    credit_type: i16,
+    lot_id: Option<&Uuid>,
+    phase: i16,
 ) -> Uuid {
-    event_id(
-        EventType::BalanceChange,
-        org_id,
-        &scope_key(dp, kind, scope_id, window_id),
-        ver,
-    )
-}
-
-/// The subject of a balance-change `event_id`: `dp ":" scope_kind ":" scope_id ":" window_id`.
-fn scope_key(dp: &str, kind: ScopeKind, scope_id: &Uuid, window_id: i32) -> String {
-    format!("{dp}:{}:{scope_id}:{window_id}", kind.0)
-}
-
-/// `entry_id`: `UUIDv5(NS_LEDGER_ENTRY, source_id ":" credit_type ":" (lot_id | "-") ":" phase)`.
-pub fn entry_id(source_id: &Uuid, credit_type: i16, lot_id: Option<&Uuid>, phase: i16) -> Uuid {
     let lot = lot_id.map_or_else(|| "-".to_owned(), Uuid::to_string);
     v5(
         &NS_LEDGER_ENTRY,
-        &format!("{source_id}:{credit_type}:{lot}:{phase}"),
+        &format!("{source_kind}|{request_id}|{attempt}|{credit_type}|{lot}|{phase}"),
     )
+}
+
+/// `request_id` of an archived legacy row that has no `inference_id`:
+/// `UUIDv5(NS_LEGACY, row_id)`.
+pub fn legacy_row_request_id(row_id: &Uuid) -> Uuid {
+    v5(&NS_LEGACY, &row_id.to_string())
+}
+
+/// `request_id` of a legacy queue message that has no row and no `inference_id`:
+/// `UUIDv5(NS_LEGACY, "msg:" message_id)`.
+pub fn legacy_message_request_id(message_id: &str) -> Uuid {
+    v5(&NS_LEGACY, &format!("msg:{message_id}"))
 }
 
 /// Whether `s` is a dp: `^[a-z][a-z0-9-]{0,15}$`.

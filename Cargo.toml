@@ -1,6 +1,6 @@
 [package]
 name = "cloud-platform-events"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2021"
 description = "Usage message envelope and payload types shared by cloud-platform producers and consumer"
 license-file = "LICENSE"
