@@ -7,6 +7,16 @@ Shared Rust types for usage reports and versioned message envelopes.
 - `AudioTranscription` carries a rounded-up duration in seconds.
 - `UsageEnvelope` and `parse_message` provide a versioned envelope and tolerant reader.
 
+## Identifiers and money (v3 schema)
+
+- `ids`: the `NS_*` namespaces and the derivations of `dedupe_id`, `event_id`, `entry_id`,
+  `lease_id` and the non-UUID scope ids, plus `pos_cmp`, the only order for queue positions.
+- `money`: nano-USD and micro-USD conversions (cost rounds up, capacity floors toward negative
+  infinity), meter-line gross, discount and `cost_micro`, in exact integer arithmetic.
+- `registry`: `EventType` and `ScopeKind` so far.
+
+The derivations have golden vectors in `tests/ids_money.rs`.
+
 ## Versions
 
 - Usage version 1 (`InternalUsageReport`, `UsageEnvelope`) is unchanged and read as `ParsedMessage::Usage`.

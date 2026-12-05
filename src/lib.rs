@@ -2,8 +2,15 @@
 //!
 //! This crate is the only owner of the envelope and payload types. Producers and the
 //! consumer use it; nobody hand-writes the JSON.
+//!
+//! The v1 and v2 usage messages are the root items below. The v3 schema's identifiers and
+//! money arithmetic live in the public modules [`ids`], [`money`] and [`registry`]. The crate
+//! semver is unrelated to the usage `schema_version` (3).
 
 mod envelope;
+pub mod ids;
+pub mod money;
+pub mod registry;
 mod usage;
 mod usage_v2;
 
