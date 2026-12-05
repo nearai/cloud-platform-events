@@ -598,6 +598,23 @@ fn signature_record_has_the_frozen_wire_shape() {
     let mut w = v.clone();
     w["payload"]["attempt"] = json!(32_768);
     assert!(manifest::conforms(RecordKind::Signature, &w).is_err());
+
+    // Limits match the usage_v2 signature: chat_id and address 255, signature 1024.
+    for (field, max) in [
+        ("chat_id", 255),
+        ("signing_address", 255),
+        ("signature", 1024),
+    ] {
+        let mut w = v.clone();
+        w["payload"][field] = json!("a".repeat(max));
+        manifest::conforms(RecordKind::Signature, &w).unwrap_or_else(|_| panic!("{field} max"));
+        w["payload"][field] = json!("a".repeat(max + 1));
+        assert!(
+            manifest::conforms(RecordKind::Signature, &w).is_err(),
+            "{field} over"
+        );
+    }
+    assert!(v["payload"].get("part_start").is_none());
 }
 
 #[test]

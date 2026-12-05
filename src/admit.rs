@@ -48,9 +48,6 @@ pub struct AdmitRequest {
     pub holder_hint: Option<String>,
     #[serde(default)]
     pub capabilities: Capabilities,
-    /// The caller's `model_pub_key`: only candidates that sign with it are routed.
-    #[serde(default)]
-    pub pinned_signing_key: Option<String>,
 }
 
 impl fmt::Debug for AdmitRequest {
@@ -137,7 +134,8 @@ pub struct RouteCandidate {
     pub provider_type: ServedProviderType,
     /// The model name sent upstream, at most 128 bytes.
     pub upstream_model: String,
-    /// Opaque reference the registry resolves, at most 64 bytes. Never a URL.
+    /// Opaque reference the registry resolves, at most 64 bytes. Never a URL. It names a fleet,
+    /// not a replica.
     pub endpoint_ref: String,
     #[serde(default)]
     pub limits: RouteLimits,
@@ -147,9 +145,6 @@ pub struct RouteCandidate {
     /// candidate whose `upstream_model` equals the client's model byte for byte.
     #[serde(default)]
     pub attested: bool,
-    /// The candidate's attested signing addresses.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub signing_keys: Vec<String>,
 }
 
 /// The attempt number of route candidate `k` (0 is the first) of a request admitted at
@@ -160,7 +155,12 @@ pub fn candidate_attempt(first: u16, k: usize) -> Option<u16> {
 }
 
 /// The 200 body: the request may proceed.
+///
+/// A route candidate whose `provider_type` this crate does not know is left out of `route` when
+/// the body is read, and counted in [`AdmitAllowed::route_unknown_provider`]; any other
+/// malformed candidate fails the whole body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "AdmitAllowedWire")]
 pub struct AdmitAllowed {
     pub decision: Decision,
     pub status: Status,
@@ -177,6 +177,64 @@ pub struct AdmitAllowed {
     #[serde(default)]
     pub receipt: Option<Receipt>,
     pub request_id: Id,
+    /// How many candidates the reader left out of `route` for an unknown `provider_type`
+    /// (the consumer exports it as `route_unknown_provider_total`). Not on the wire.
+    #[serde(skip_serializing, default)]
+    pub route_unknown_provider: u32,
+}
+
+/// The body as read: the route is still untyped, so one unknown candidate cannot fail it.
+#[derive(Deserialize)]
+struct AdmitAllowedWire {
+    decision: Decision,
+    status: Status,
+    tier: Tier,
+    org_id: Id,
+    api_key_id: Id,
+    #[serde(default)]
+    dispatch: Dispatch,
+    admission: AdmissionGrant,
+    route: Vec<serde_json::Value>,
+    catalog_version: i64,
+    #[serde(default)]
+    receipt: Option<Receipt>,
+    request_id: Id,
+}
+
+impl TryFrom<AdmitAllowedWire> for AdmitAllowed {
+    type Error = String;
+
+    fn try_from(w: AdmitAllowedWire) -> Result<Self, String> {
+        let mut route = Vec::with_capacity(w.route.len());
+        let mut unknown = 0u32;
+        for value in w.route {
+            let known = match value.get("provider_type") {
+                Some(serde_json::Value::String(s)) => {
+                    matches!(s.as_str(), "vllm" | "external" | "chutes" | "tinfoil")
+                }
+                _ => true,
+            };
+            if known {
+                route.push(serde_json::from_value(value).map_err(|e| e.to_string())?);
+            } else {
+                unknown = unknown.saturating_add(1);
+            }
+        }
+        Ok(Self {
+            decision: w.decision,
+            status: w.status,
+            tier: w.tier,
+            org_id: w.org_id,
+            api_key_id: w.api_key_id,
+            dispatch: w.dispatch,
+            admission: w.admission,
+            route,
+            catalog_version: w.catalog_version,
+            receipt: w.receipt,
+            request_id: w.request_id,
+            route_unknown_provider: unknown,
+        })
+    }
 }
 
 impl AdmitAllowed {
@@ -215,15 +273,13 @@ pub enum ErrorCode {
     InvalidRequest,
     ModelNotAllowed,
     ModelNotFound,
-    /// `pinned_signing_key` was set and no candidate signs with it.
-    PinnedKeyNotFound,
     /// The model is known and allowed, but no candidate is routable.
     NoRoute,
 }
 
 impl ErrorCode {
     /// Every code.
-    pub const ALL: [ErrorCode; 19] = [
+    pub const ALL: [ErrorCode; 18] = [
         Self::InvalidKey,
         Self::KeyRevoked,
         Self::Inactive,
@@ -241,7 +297,6 @@ impl ErrorCode {
         Self::InvalidRequest,
         Self::ModelNotAllowed,
         Self::ModelNotFound,
-        Self::PinnedKeyNotFound,
         Self::NoRoute,
     ];
 
@@ -251,7 +306,7 @@ impl ErrorCode {
             Self::InvalidKey | Self::KeyRevoked | Self::Inactive => 401,
             Self::BudgetExhausted | Self::Debt | Self::LimitZero | Self::InsufficientBudget => 402,
             Self::ModelNotAllowed => 403,
-            Self::ModelNotFound | Self::PinnedKeyNotFound => 404,
+            Self::ModelNotFound => 404,
             Self::RequestIdReused | Self::AttemptReused | Self::RequestIdConflict => 409,
             Self::RateLimited | Self::ConcurrencyLimited => 429,
             Self::AdmissionRebuilding | Self::AdmissionUnavailable | Self::NoRoute => 503,

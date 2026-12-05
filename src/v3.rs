@@ -329,13 +329,13 @@ pub struct SignaturePayload {
     /// The served attempt, at most [`MAX_ATTEMPT`].
     pub attempt: u16,
     pub alg: SignatureAlg,
-    /// The id the response body carries, at most 128 bytes.
+    /// The id the response body carries, at most 255 bytes.
     pub chat_id: String,
     /// `model:sha256(request):sha256(response)`, verbatim, at most 320 bytes.
     pub text: String,
-    /// Verbatim, at most 512 bytes.
+    /// Verbatim, at most 1024 bytes.
     pub signature: String,
-    /// Signing address, verbatim, at most 128 bytes.
+    /// Signing address, verbatim, at most 255 bytes.
     pub signing_address: String,
     /// Who signed, `model` or `gateway`, at most 16 bytes.
     pub signature_kind: String,

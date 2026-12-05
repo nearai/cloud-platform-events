@@ -489,7 +489,7 @@
               "x-class": "count"
             },
             "chat_id": {
-              "maxLength": 128,
+              "maxLength": 255,
               "minLength": 1,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
               "type": "string",
@@ -512,7 +512,7 @@
               "x-class": "id"
             },
             "signature": {
-              "maxLength": 512,
+              "maxLength": 1024,
               "minLength": 1,
               "pattern": "^[A-Za-z0-9+/=._:@-]+$",
               "type": "string",
@@ -526,7 +526,7 @@
               "x-class": "enum"
             },
             "signing_address": {
-              "maxLength": 128,
+              "maxLength": 255,
               "minLength": 1,
               "pattern": "^[A-Za-z0-9+/=._:@-]+$",
               "type": "string",

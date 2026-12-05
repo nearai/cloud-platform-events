@@ -31,7 +31,7 @@ fn body() -> Value {
         "route": [
             {"provider_id": "p1", "provider_type": "vllm", "upstream_model": "m",
              "endpoint_ref": "e1", "limits": {"max_tokens": 8192, "timeout_ms": null},
-             "price_idx": 0, "attested": true, "signing_keys": ["0xabc"]},
+             "price_idx": 0, "attested": true},
             {"provider_id": "p2", "provider_type": "external", "upstream_model": "m",
              "endpoint_ref": "e2", "price_idx": 1}
         ],
@@ -48,7 +48,7 @@ fn the_200_body_round_trips_and_ignores_unknown_fields() {
     assert_eq!(ok.decision, Decision::Allow);
     assert_eq!(ok.route.len(), 2);
     assert!(ok.route[0].attested && !ok.route[1].attested);
-    assert!(ok.route[1].signing_keys.is_empty());
+    assert_eq!(ok.route_unknown_provider, 0);
     let back: AdmitAllowed = serde_json::from_value(serde_json::to_value(&ok).unwrap()).unwrap();
     assert_eq!(back, ok);
     // `price_version` is not on the wire.
@@ -105,7 +105,6 @@ fn error_codes_map_to_the_contract_statuses() {
         (ErrorCode::InvalidRequest, "invalid_request", 400),
         (ErrorCode::ModelNotAllowed, "model_not_allowed", 403),
         (ErrorCode::ModelNotFound, "model_not_found", 404),
-        (ErrorCode::PinnedKeyNotFound, "pinned_key_not_found", 404),
         (ErrorCode::NoRoute, "no_route", 503),
     ];
     assert_eq!(table.len(), ErrorCode::ALL.len());
@@ -144,17 +143,58 @@ fn the_request_never_prints_its_credential() {
         max_tokens: None,
         holder_hint: None,
         capabilities: Capabilities::default(),
-        pinned_signing_key: Some("0xabc".into()),
     };
     let shown = format!("{req:?}");
-    assert!(!shown.contains("secret") && !shown.contains("some/model") && !shown.contains("0xabc"));
+    assert!(!shown.contains("secret") && !shown.contains("some/model"));
     assert!(req.is_valid());
     let v = serde_json::to_value(&req).unwrap();
-    assert_eq!(v["pinned_signing_key"], json!("0xabc"));
+    assert!(v.get("pinned_signing_key").is_none());
     assert_eq!(v["capabilities"], json!({"echoes_holder": false}));
     let back: AdmitRequest = serde_json::from_value(v).unwrap();
     assert_eq!(back, req);
     let mut late = req;
     late.attempt = MAX_ATTEMPT + 1;
     assert!(!late.is_valid());
+}
+
+#[test]
+fn an_unknown_provider_type_skips_that_candidate_and_is_counted() {
+    let mut v = body();
+    v["route"].as_array_mut().unwrap().insert(
+        0,
+        json!({"provider_id": "p0", "provider_type": "future_kind", "upstream_model": "m",
+               "endpoint_ref": "e0", "price_idx": 0, "attested": true, "extra": 1}),
+    );
+    let ok: AdmitAllowed = serde_json::from_value(v).unwrap();
+    assert_eq!(ok.route.len(), 2);
+    assert_eq!(ok.route[0].provider_id, "p1");
+    assert_eq!(ok.route_unknown_provider, 1);
+    assert!(!serde_json::to_string(&ok)
+        .unwrap()
+        .contains("route_unknown_provider"));
+
+    // None left: the body still decodes; the route is empty and not usable (503 no_route).
+    let mut v = body();
+    for c in v["route"].as_array_mut().unwrap() {
+        c["provider_type"] = json!("future_kind");
+    }
+    let none: AdmitAllowed = serde_json::from_value(v).unwrap();
+    assert!(none.route.is_empty());
+    assert_eq!(none.route_unknown_provider, 2);
+    assert!(!none.route_is_consistent());
+}
+
+#[test]
+fn a_malformed_known_candidate_still_fails_the_body() {
+    for bad in [json!(7), json!(null)] {
+        let mut v = body();
+        v["route"][0]["provider_type"] = bad;
+        assert!(serde_json::from_value::<AdmitAllowed>(v).is_err());
+    }
+    let mut v = body();
+    v["route"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("endpoint_ref");
+    assert!(serde_json::from_value::<AdmitAllowed>(v).is_err());
 }

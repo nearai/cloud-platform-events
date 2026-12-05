@@ -408,10 +408,10 @@ pub const SIGNATURE: &[Field] = &[
     f("request_id", Ty::Uuid, Class::Id),
     f("attempt", ATTEMPT, Class::Count),
     f("alg", Ty::Enum(SignatureAlg::NAMES), Class::Enum),
-    f("chat_id", string(128, CharSet::Ident), Class::Id),
+    f("chat_id", string(255, CharSet::Ident), Class::Id),
     f("text", string(320, CharSet::CatalogId), Class::Digest),
-    f("signature", string(512, CharSet::Opaque), Class::Digest),
-    f("signing_address", string(128, CharSet::Opaque), Class::Id),
+    f("signature", string(1024, CharSet::Opaque), Class::Digest),
+    f("signing_address", string(255, CharSet::Opaque), Class::Id),
     f("signature_kind", string(16, CharSet::Ident), Class::Enum),
     f("created_at", Ty::Ts, Class::Ts),
 ];
