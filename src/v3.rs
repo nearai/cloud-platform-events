@@ -21,7 +21,7 @@ use crate::registry::{
     MeterUnit, Outcome, Product, ScopeKind, Service, SigAlg, SignatureAlg, Tier, UsageStatus,
     WindowKind,
 };
-use crate::usage_v2::{ProviderServiceTier, RequestedServiceTier, StopReason};
+use crate::usage_v2::{ProviderServiceTier, RequestedServiceTier, SignatureKind, StopReason};
 
 /// Largest record, in bytes.
 pub const MAX_RECORD_BYTES: usize = 65_536;
@@ -343,8 +343,8 @@ pub struct SignaturePayload {
     pub signature: String,
     /// Signing address, verbatim, at most 255 bytes.
     pub signing_address: String,
-    /// Who signed, `model` or `gateway`, at most 16 bytes.
-    pub signature_kind: String,
+    /// Which key signed: `provider_tee` or `gateway`.
+    pub signature_kind: SignatureKind,
     /// Set once by the producer when it builds the record.
     pub created_at: Ts,
 }

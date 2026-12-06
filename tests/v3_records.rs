@@ -6,6 +6,7 @@ use cloud_platform_events::ids::*;
 use cloud_platform_events::manifest::{self, Class, RecordKind};
 use cloud_platform_events::registry::*;
 use cloud_platform_events::v3::*;
+use cloud_platform_events::SignatureKind;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -174,7 +175,7 @@ fn signature() -> SignatureRecord {
             ),
             signature: "0x1f2e3d4c".into(),
             signing_address: "0xAbC123".into(),
-            signature_kind: "model".into(),
+            signature_kind: SignatureKind::ProviderTee,
             created_at: ts("2026-12-05T10:11:12.123456Z"),
         },
     }
@@ -673,5 +674,27 @@ fn attempts_are_bounded_and_residency_is_optional() {
         let mut v = value(&usage());
         v["payload"][gone] = json!("x");
         assert!(manifest::conforms(RecordKind::Usage, &v).is_err());
+    }
+}
+
+#[test]
+fn signature_kind_is_a_closed_enum() {
+    let record = signature();
+    let bytes = serde_json::to_vec(&record).unwrap();
+    for kind in ["provider_tee", "gateway"] {
+        let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+        v["payload"]["signature_kind"] = json!(kind);
+        assert!(
+            manifest::decode(&serde_json::to_vec(&v).unwrap()).is_ok(),
+            "{kind}"
+        );
+    }
+    for kind in ["model", "", "Gateway"] {
+        let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+        v["payload"]["signature_kind"] = json!(kind);
+        assert!(
+            manifest::decode(&serde_json::to_vec(&v).unwrap()).is_err(),
+            "{kind}"
+        );
     }
 }

@@ -269,8 +269,8 @@ impl TryFrom<AdmitAllowedWire> for AdmitAllowed {
         let mut unknown = 0u32;
         for value in w.route {
             let known = match value.get("provider_type") {
-                Some(serde_json::Value::String(s)) => {
-                    matches!(s.as_str(), "vllm" | "external" | "chutes" | "tinfoil")
+                Some(t @ serde_json::Value::String(_)) => {
+                    serde_json::from_value::<ServedProviderType>(t.clone()).is_ok()
                 }
                 _ => true,
             };
@@ -341,10 +341,13 @@ pub enum ErrorCode {
     /// The request needs more context than the model allows for this organization
     /// ([`AdmitDenied::context_limit`] names the limit).
     ContextLengthExceeded,
+    /// A code this version does not know; never produced, only read from a newer sender.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ErrorCode {
-    /// Every code.
+    /// Every known code ([`Self::Unknown`] is not one).
     pub const ALL: [ErrorCode; 20] = [
         Self::InvalidKey,
         Self::KeyRevoked,
@@ -383,6 +386,7 @@ impl ErrorCode {
             Self::RateLimited | Self::ConcurrencyLimited => 429,
             Self::AdmissionRebuilding | Self::AdmissionUnavailable | Self::NoRoute => 503,
             Self::InvalidRequest | Self::ContextLengthExceeded => 400,
+            Self::Unknown => 500,
         }
     }
 
@@ -411,6 +415,7 @@ impl ErrorCode {
             Self::ContextLengthExceeded => {
                 "The request needs more context than the model allows for this organization."
             }
+            Self::Unknown => "The request was denied.",
         }
     }
 
@@ -433,6 +438,9 @@ pub enum DenialStatus {
     Insufficient,
     Rate,
     Concurrency,
+    /// A value this version does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Whether an `insufficient` denial counted pending reservations or only final spend.
@@ -442,6 +450,9 @@ pub enum DenialStatus {
 pub enum DenialReason {
     Pending,
     Final,
+    /// A value this version does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The body of every non-200 answer.

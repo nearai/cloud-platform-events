@@ -63,6 +63,11 @@ pub enum SignatureKind {
     Gateway,
 }
 
+impl SignatureKind {
+    /// Every wire value, in declaration order.
+    pub const NAMES: &'static [&'static str] = &["provider_tee", "gateway"];
+}
+
 /// One chat signature, stored by the consumer keyed by `(chat_id, signing_algo)`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChatSignatureV2 {

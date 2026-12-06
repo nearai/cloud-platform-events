@@ -16,6 +16,7 @@ use crate::registry::{
     AdmissionPath, AdmitStatus, BillingBasis, CacheState, Env, ErrorType, EventType, Meter,
     MeterUnit, Outcome, Product, Service, SigAlg, SignatureAlg, Tier, UsageStatus,
 };
+use crate::usage_v2::SignatureKind;
 use crate::v3::{
     SignatureRecord, TelemetryRecord, UsageRecord, MAX_BILLED_ATTEMPTS, MAX_METERS,
     MAX_RECORD_BYTES, MAX_SCOPES,
@@ -413,7 +414,11 @@ pub const SIGNATURE: &[Field] = &[
     f("text", string(320, CharSet::CatalogId), Class::Digest),
     f("signature", string(1024, CharSet::Opaque), Class::Digest),
     f("signing_address", string(255, CharSet::Opaque), Class::Id),
-    f("signature_kind", string(16, CharSet::Ident), Class::Enum),
+    f(
+        "signature_kind",
+        Ty::Enum(SignatureKind::NAMES),
+        Class::Enum,
+    ),
     f("created_at", Ty::Ts, Class::Ts),
 ];
 

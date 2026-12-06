@@ -95,7 +95,11 @@ fn error_codes_map_to_the_contract_statuses() {
         (ErrorCode::KeyRevoked, "key_revoked", 401),
         (ErrorCode::Inactive, "inactive", 401),
         (ErrorCode::BudgetExhausted, "budget_exhausted", 402),
-        (ErrorCode::ApiKeyLimitExceeded, "api_key_limit_exceeded", 402),
+        (
+            ErrorCode::ApiKeyLimitExceeded,
+            "api_key_limit_exceeded",
+            402,
+        ),
         (ErrorCode::Debt, "debt", 402),
         (ErrorCode::LimitZero, "limit_zero", 402),
         (ErrorCode::InsufficientBudget, "insufficient_budget", 402),
@@ -344,4 +348,18 @@ mod fixtures {
             assert_eq!(d.request_id, Some(id(REQ)));
         }
     }
+}
+
+#[test]
+fn unknown_denial_values_fall_back_instead_of_failing() {
+    let d: AdmitDenied = serde_json::from_value(json!({
+        "code": "a_future_code", "message": "m",
+        "status": "a_future_status", "reason": "a_future_reason"
+    }))
+    .unwrap();
+    assert_eq!(d.code, ErrorCode::Unknown);
+    assert!(!d.code.is_fault());
+    assert_eq!(d.status, Some(DenialStatus::Unknown));
+    assert_eq!(d.reason, Some(DenialReason::Unknown));
+    assert!(!ErrorCode::ALL.contains(&ErrorCode::Unknown));
 }

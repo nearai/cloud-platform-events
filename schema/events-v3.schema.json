@@ -519,9 +519,10 @@
               "x-class": "digest"
             },
             "signature_kind": {
-              "maxLength": 16,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "enum": [
+                "provider_tee",
+                "gateway"
+              ],
               "type": "string",
               "x-class": "enum"
             },
