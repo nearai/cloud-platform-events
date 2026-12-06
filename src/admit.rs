@@ -321,6 +321,8 @@ pub enum ErrorCode {
     KeyRevoked,
     Inactive,
     BudgetExhausted,
+    /// The API key reached its own spend limit.
+    ApiKeyLimitExceeded,
     Debt,
     LimitZero,
     InsufficientBudget,
@@ -343,11 +345,12 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code.
-    pub const ALL: [ErrorCode; 19] = [
+    pub const ALL: [ErrorCode; 20] = [
         Self::InvalidKey,
         Self::KeyRevoked,
         Self::Inactive,
         Self::BudgetExhausted,
+        Self::ApiKeyLimitExceeded,
         Self::Debt,
         Self::LimitZero,
         Self::InsufficientBudget,
@@ -369,7 +372,11 @@ impl ErrorCode {
     pub fn http_status(self) -> u16 {
         match self {
             Self::InvalidKey | Self::KeyRevoked | Self::Inactive => 401,
-            Self::BudgetExhausted | Self::Debt | Self::LimitZero | Self::InsufficientBudget => 402,
+            Self::BudgetExhausted
+            | Self::ApiKeyLimitExceeded
+            | Self::Debt
+            | Self::LimitZero
+            | Self::InsufficientBudget => 402,
             Self::ModelNotAllowed => 403,
             Self::ModelNotFound => 404,
             Self::RequestIdReused | Self::AttemptReused | Self::RequestIdConflict => 409,
@@ -386,6 +393,7 @@ impl ErrorCode {
             Self::KeyRevoked => "The API key was revoked.",
             Self::Inactive => "The API key, workspace or organization is not active.",
             Self::BudgetExhausted => "The budget is exhausted.",
+            Self::ApiKeyLimitExceeded => "The API key reached its spend limit.",
             Self::Debt => "The organization is in debt.",
             Self::LimitZero => "No spending limit is available.",
             Self::InsufficientBudget => "The remaining budget does not cover this request.",
@@ -496,6 +504,10 @@ pub mod fixtures {
         (
             ErrorCode::AttemptReused,
             include_str!("../tests/fixtures/admit/denied_attempt_reused.json"),
+        ),
+        (
+            ErrorCode::ApiKeyLimitExceeded,
+            include_str!("../tests/fixtures/admit/denied_api_key_limit_exceeded.json"),
         ),
         (
             ErrorCode::BudgetExhausted,

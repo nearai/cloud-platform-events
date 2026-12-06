@@ -95,6 +95,7 @@ fn error_codes_map_to_the_contract_statuses() {
         (ErrorCode::KeyRevoked, "key_revoked", 401),
         (ErrorCode::Inactive, "inactive", 401),
         (ErrorCode::BudgetExhausted, "budget_exhausted", 402),
+        (ErrorCode::ApiKeyLimitExceeded, "api_key_limit_exceeded", 402),
         (ErrorCode::Debt, "debt", 402),
         (ErrorCode::LimitZero, "limit_zero", 402),
         (ErrorCode::InsufficientBudget, "insufficient_budget", 402),
