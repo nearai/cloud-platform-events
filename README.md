@@ -7,6 +7,37 @@ Shared Rust types for usage reports and versioned message envelopes.
 - `AudioTranscription` carries a rounded-up duration in seconds.
 - `UsageEnvelope` and `parse_message` provide a versioned envelope and tolerant reader.
 
+## Identifiers and money (v3 schema)
+
+- `ids`: the `NS_*` namespaces and the derivations of `entry_id`, `lease_id`, the non-UUID scope
+  ids and the `request_id` of a legacy record, plus `pos_cmp`, the only order for queue
+  positions. A record is identified by `(org_id, request_id, attempt)`, `attempt` a `u16` of at
+  most 32767 (`MAX_ATTEMPT`); there is no separate event or dedupe id.
+- `money`: nano-USD and micro-USD conversions (cost rounds up, capacity floors toward negative
+  infinity), meter-line gross, discount and `cost_micro`, in exact integer arithmetic.
+- `registry`: closed enums, the numeric code tables (`src_kind`, rejection reasons), `ScopeKind`
+  and the `window_id` ranges with `window_kinds`.
+- `v3`: the usage, telemetry and signature records (`header` + `payload`), the `admission`
+  object, and the shared functions `scopes_for`, `topic_for`, `cell_for`, `usage_partition_key`
+  and `signature_partition_key`. The header carries an optional `residency`.
+- `admit`: the wire types of `POST /v1/admission/admit` (request, 200 body with `route`
+  candidates, denial body, `ErrorCode` with its HTTP status), shared by the caller and the
+  server. These bodies ignore unknown fields.
+- `balance_change`: the signed change record and `canonical_bytes`, the canonical bytes
+  that are signed (money fields are decimal strings).
+- `manifest`: the field allow-list (every field has a class; there is no free-text class) and
+  the JSON Schema generated from it, committed as `schema/events-v3.schema.json`. A test
+  regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it.
+
+Rollout rule: upgrade consumers (verifiers) before producers. A reader refuses any field it
+does not know, so a record with a newer field fails to decode on an older consumer. Decoding
+also refuses a JSON object that repeats a key at any depth. `Uuid` is re-exported from the
+`uuid` crate; a `uuid` major bump is a breaking change here.
+
+The usage `schema_version` (3) is unrelated to the crate semver. Deploy consumers before
+producers emit v3 records. Golden vectors and wire fixtures are in
+`tests/ids_money.rs`, `tests/v3_records.rs` and `tests/fixtures/`.
+
 ## Versions
 
 - Usage version 1 (`InternalUsageReport`, `UsageEnvelope`) is unchanged and read as `ParsedMessage::Usage`.
@@ -14,17 +45,16 @@ Shared Rust types for usage reports and versioned message envelopes.
   optional chat completion fields. It is read as `ParsedMessage::UsageV2`. The producer `cloud-api`
   writes it.
 - `parse_message` reads versions 1 and 2. Any other version is `ParsedMessage::UnknownVersion`.
+- Usage version 3 is a separate schema (see above) read with `manifest::decode`; it is strict, unlike the tolerant version 1 and 2 reader.
 - Adding a `ParsedMessage` variant breaks exhaustive matches in callers, which is why this is a
   major release (3.0.0).
 
 ## Compatibility
 
-Crate 3.0.0 changes the Rust API: `CURRENT_USAGE_VERSION` is 2, `ParsedMessage` has a new
-`UsageV2` variant (so exhaustive matches must handle it), `Producer` has a new `CloudApi`
-variant, and `EncodeError` has a new `InvalidField` variant. Version 1 wire bytes, the version 1
-types and the version 1 reader are unchanged; a version 1 message still reads as
-`ParsedMessage::Usage`. A reader that only knows version 1 reports a version 2 message as
-`UnknownVersion`.
+- 2026-12-02, 3.0.0: `ParsedMessage` gained `UsageV2` and `Producer` gained `CloudApi`, so exhaustive matches must handle them. Version 1 wire bytes and types are unchanged.
+- 2026-12-05, 3.3.0: additive to 3.0.0; the v3 identifier, money, registry, record (usage, telemetry, signature, balance change) and manifest modules, and the `admit` wire module. Versions 3.1.0 and 3.2.0 were never tagged. Relative to their drafts, the v3 records dropped `event_id`, `dedupe_id`, `dedupe_kind`, `inference_id` and `response_id`, typed attempts as `u16`, renamed `price_version` to `catalog_version` and `service_tier` to `provider_service_tier`, and gained `reserved_attempt` and `residency`.
+
+The current crate version is 3.3.0.
 
 The reader checks shape and identifiers, not numeric ranges; the consumer owns range checks.
 
@@ -33,8 +63,3 @@ is malformed, repeats a `(chat_id, signing_algo)` pair or exceeds the limit of 8
 and reports the number dropped as `UsageEnvelopeV2::signatures_dropped`. Encoding refuses an invalid
 list, so a producer must drop a signature it cannot validate before encoding; billing must never
 depend on a signature.
-
-## Validation
-
-Run `cargo test` for round-trip, reader, and duration checks, and
-`cargo clippy --all-targets -- -D warnings` for lint validation.

@@ -1,0 +1,15 @@
+{
+  "request_id": "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b",
+  "attempt": 0,
+  "incarnation": "api-1:0197a3b2-0000-7000-8000-000000000001",
+  "key_credential": "sk-example-credential",
+  "product": "chat",
+  "model": "example/model-a",
+  "input_bytes": 4096,
+  "max_tokens": 1024,
+  "holder_hint": null,
+  "input_tokens_est": 1200,
+  "capabilities": {
+    "echoes_holder": true
+  }
+}

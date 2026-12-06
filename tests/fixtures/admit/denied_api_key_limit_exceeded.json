@@ -1,0 +1,10 @@
+{
+  "code": "api_key_limit_exceeded",
+  "message": "The API key reached its spend limit.",
+  "status": "stop",
+  "scope_idx": 0,
+  "reason": null,
+  "retry_after_ms": null,
+  "context_limit": null,
+  "request_id": "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b"
+}
