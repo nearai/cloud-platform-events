@@ -1,0 +1,10 @@
+{
+  "code": "request_id_reused",
+  "message": "The request id was already used.",
+  "status": "reused",
+  "scope_idx": null,
+  "reason": null,
+  "retry_after_ms": null,
+  "context_limit": null,
+  "request_id": "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b"
+}
