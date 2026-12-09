@@ -363,3 +363,21 @@ fn unknown_denial_values_fall_back_instead_of_failing() {
     assert_eq!(d.reason, Some(DenialReason::Unknown));
     assert!(!ErrorCode::ALL.contains(&ErrorCode::Unknown));
 }
+
+#[test]
+fn dispatch_fallback_enabled_roundtrips_and_defaults_to_false() {
+    let on: Dispatch = serde_json::from_value(json!({"fallback_enabled": true})).unwrap();
+    assert!(on.fallback_enabled);
+    assert_eq!(
+        serde_json::to_value(on).unwrap()["fallback_enabled"],
+        json!(true)
+    );
+
+    let old: Dispatch = serde_json::from_value(json!({"request_priority": 3})).unwrap();
+    assert!(!old.fallback_enabled);
+    assert_eq!(old.request_priority, 3);
+    assert_eq!(
+        serde_json::to_value(old).unwrap()["fallback_enabled"],
+        json!(false)
+    );
+}

@@ -11,7 +11,8 @@
   "dispatch": {
     "request_priority": 0,
     "max_tokens_inject": null,
-    "service_tier": null
+    "service_tier": null,
+    "fallback_enabled": false
   },
   "admission": {
     "est_micro": 2000,

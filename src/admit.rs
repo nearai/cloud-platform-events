@@ -151,6 +151,10 @@ pub struct Dispatch {
     /// The tier to request upstream.
     #[serde(default)]
     pub service_tier: Option<RequestedServiceTier>,
+    /// Whether the organization allows a fallback to the model's registered fallback providers.
+    /// Absent means false.
+    #[serde(default)]
+    pub fallback_enabled: bool,
 }
 
 /// One meter's price: nano-USD per million units.
