@@ -8,10 +8,11 @@
   - `producer` is a closed enum (`openrouter-gateway`, `fixtures-staging`, `cloud-api`). Unknown values map
     to `Other`. Informational only; not authenticated.
   - `emitted_at` is the producer's clock.
-- **C3** Tolerant reader: unknown fields are ignored; required fields are validated. Adding an
-  optional field needs no version bump. Removing or changing a field does.
-- **C4** The consumer accepts the current and previous version. Deploy order for a change:
-  consumer first, then producers. Only the versions that have a reader are accepted; any other `v` is reported as `UnknownVersion`.
+- **C3** Tolerant reader for versions 1 and 2: unknown fields are ignored; required fields are validated.
+  Adding an optional field there needs no version bump. Removing or changing a field does. The
+  v3 reader is strict: it refuses unknown fields and duplicate keys.
+- **C4** The consumer accepts every version that has a reader: 1 and 2 (tolerant) and 3 (strict). Deploy order for a change:
+  consumer first, then producers. Any version without a reader is refused; any other `v` is reported as `UnknownVersion`.
 - **C5** This crate is consumed by protected git tags. A schema version is a tag. Review rule: no free-text fields taken from
   requests or responses.
 

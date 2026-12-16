@@ -14,7 +14,7 @@ rule that binds this crate is stated there or here.
 
 | Owner | Owns | Interface others use | Never does |
 |---|---|---|---|
-| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json` (`uuid` for tests only) |
+| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types. The v3 schema is in the public modules `ids`, `money`, `registry`, `v3`, `balance_change` and `manifest`, and the `admit` call's wire types in `admit`; a v3 record is read with `manifest::decode`, not `parse_message` | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json`, `uuid` |
 | cloud-api, the request type (`crates/api/src/routes/usage.rs`) | Its own HTTP request type and the HTTP body builder | The same JSON value (field names, types and values), checked by a contract test | Changing the payload here without the contract test |
 
 The crate has no other owner. A second type with the same meaning elsewhere is a finding.
@@ -41,17 +41,18 @@ Wire shape, for every message:
   validate before encoding, since encoding refuses an invalid list.
 
 The reader reports, and does not fail on, a message whose `type` it does not handle
-(`ParsedMessage::UnknownType`) or whose `v` it does not support (`ParsedMessage::UnknownVersion`). Versions 1 and 2 are read: `ParsedMessage::Usage` is version 1
-and `ParsedMessage::UsageV2` is version 2.
+(`ParsedMessage::UnknownType`) or whose `v` it does not support (`ParsedMessage::UnknownVersion`). Versions 1 and 2 are read by `parse_message`: `ParsedMessage::Usage` is version 1
+and `ParsedMessage::UsageV2` is version 2. Version 3 records (usage, telemetry, balance change) are a separate schema read by `manifest::decode`.
 Those are for the consumer to refuse without deleting the message. A message that is not JSON, not
 an object, or missing a required field is an `EnvelopeError`. Error values carry a category and a
 position, never the input text.
 
 ## 3. Versioning rules
 
-- **Tolerant reader.** Unknown fields are ignored. Required fields are validated. Adding an optional
+- **Tolerant reader (versions 1 and 2).** Unknown fields are ignored. Required fields are validated. Adding an optional
   field needs no version bump. Removing a field, renaming it, or changing its type or meaning needs a
-  new `v`.
+  new `v`. The v3 reader is strict: it refuses unknown fields and duplicate JSON keys, so any
+  new field in v3 is breaking for older readers.
 - **Two versions.** The reader accepts the current version, and the previous one once a newer version
   exists. Each version has its own match arm in `parse_message`. A reader for a previous version is
   removed only after the consumer no longer needs it.
@@ -59,7 +60,7 @@ position, never the input text.
   deployed next. Producers that write it are deployed last.
 - **New type.** A new `type` string gets its own payload, its own `v` starting at `1`, and its own
   round-trip fixtures.
-- **Protected tags.** A published schema version is a git tag (`vN`). A published tag is never moved or
+- **Protected tags.** A published schema version is a git tag (`vN`, or `vN.M.P` such as `v3.0.0`). A published tag is never moved or
   deleted. Consumers pin the release tag that contains the APIs they use before any image leaves
   the developer machine. Local builds may use a path dependency (spec C5).
 - **Fixtures.** Each version has round-trip fixtures under `tests/fixtures/`. A new version adds
@@ -69,7 +70,9 @@ position, never the input text.
 
 - No free-text field may be taken from a request or a response. A string that a customer or an
   upstream provider can shape is a finding at review, whatever its name. Identifiers, enums, numbers,
-  timestamps and counts are the shapes allowed.
+  timestamps and counts are the shapes allowed. For v3 the gate is the field allow-list in
+  `manifest`: every field has a class and there is no free-text class, so a field that fits no class
+  fails the manifest test.
 - The envelope and payload carry no prompts, completions or content keys (spec S1). A field that
   would carry one is rejected at review, not reviewed for size or wording.
 - Existing string fields are `model`, `id` (the upstream request identifier, stored as
@@ -80,7 +83,7 @@ position, never the input text.
 
 ## 5. Dependencies
 
-- Runtime: `jiff` (RFC 3339 parsing and formatting), `serde`, `serde_json`. Dev: `uuid`.
+- Runtime: `jiff` (RFC 3339 parsing and formatting), `serde`, `serde_json`, `uuid` (feature `v5`, for the id derivations of the v3 schema). No dev dependencies.
 - Adding any dependency needs a sentence in the change saying what it replaces. A dependency that
   performs I/O is not accepted.
 
@@ -97,11 +100,16 @@ position, never the input text.
 | Level | What it proves | Where |
 |---|---|---|
 | Round trip | Each payload serialises to the wire shape and reads back equal | `tests/roundtrip.rs` (version 1), `tests/roundtrip_v2.rs` (version 2) |
-| Tolerant reader | Unknown fields are ignored; unknown `type` and `v` are reported, not errors; unknown producers map to `Other`; missing required fields and non-JSON are rejected | `tests/roundtrip.rs`, `tests/roundtrip_v2.rs` |
+| Tolerant reader (versions 1 and 2) | Unknown fields are ignored; unknown `type` and `v` are reported, not errors; unknown producers map to `Other`; missing required fields and non-JSON are rejected | `tests/roundtrip.rs`, `tests/roundtrip_v2.rs` |
 | Contract with cloud-api | The payload's serialised body has the same shape as cloud-api's `/v1/internal/usage` body | `tests/roundtrip.rs` and `tests/roundtrip_v2.rs` (`body_matches_cloud_api_shape`), fixtures in `tests/fixtures/` |
+| v3 identifiers and money | Golden vectors for id derivations, position order and money arithmetic | `tests/ids_money.rs` |
+| v3 records | Wire fixtures (usage, signature) round-trip; strict decode refuses unknown fields, duplicate keys and attempts above 32767 | `tests/v3_records.rs` |
+| admit wire types | Body shapes, route rules, error codes and their HTTP statuses | `tests/admit.rs` |
+| v3 registries | Stored numeric codes and window ranges stay fixed | `tests/registry.rs` |
+| v3 schema | The committed `schema/events-v3.schema.json` equals the schema generated from the manifest (`UPDATE_SCHEMA=1 cargo test` rewrites it) | `src/manifest.rs` |
 
-The gates before a commit are `cargo test` and `cargo clippy --all-targets -- -D warnings`. The change
-states their result.
+The gates before a commit are `cargo fmt --check`, `cargo test` and
+`cargo clippy --all-targets -- -D warnings`. The change states their result.
 
 ## 8. Definition of done
 
