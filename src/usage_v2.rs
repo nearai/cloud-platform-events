@@ -93,7 +93,7 @@ const MAX_ID_LEN: usize = 255;
 /// Longest `signature`, in bytes.
 const MAX_SIGNATURE_LEN: usize = 1024;
 
-fn is_graphic_len(s: &str, max: usize) -> bool {
+pub(crate) fn is_graphic_len(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_graphic())
 }
 
@@ -111,7 +111,7 @@ fn is_hash(value: &str) -> bool {
 /// for any kind, or `{model_id}:{request_hash}:{response_hash}` for `provider_tee` and for an
 /// absent kind. Hashes are lowercase hex sha256 digests; the model id is 1 to 256 printable
 /// non-space ASCII characters and may itself contain `:` (the text is split from the right).
-fn signature_text_is_valid(kind: Option<SignatureKind>, text: &str) -> bool {
+pub(crate) fn signature_text_is_valid(kind: Option<SignatureKind>, text: &str) -> bool {
     let mut parts = text.rsplitn(3, ':');
     let (Some(response_hash), Some(request_hash)) = (parts.next(), parts.next()) else {
         return false;
