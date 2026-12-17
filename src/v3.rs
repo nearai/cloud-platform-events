@@ -282,12 +282,15 @@ impl UsagePayload {
 }
 
 /// A usage event. `occurred_at` and `org_id` repeat the header values at the top level so a
-/// lake table can partition and sort on flat columns; a strict reader refuses a record whose
-/// top-level values differ from the header's.
+/// lake table can partition and sort on flat columns. A reader accepts a record without them
+/// (written before 3.4.0) and refuses one whose top-level values differ from the header's.
+/// [`UsageRecord::new`] always sets both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
-    pub occurred_at: Ts,
-    pub org_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<Ts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_id: Option<Id>,
     pub header: Header,
     pub payload: UsagePayload,
 }
@@ -296,16 +299,18 @@ impl UsageRecord {
     /// A record whose top-level `occurred_at` and `org_id` are taken from the header.
     pub fn new(header: Header, payload: UsagePayload) -> Self {
         Self {
-            occurred_at: header.occurred_at,
-            org_id: header.org_id,
+            occurred_at: Some(header.occurred_at),
+            org_id: Some(header.org_id),
             header,
             payload,
         }
     }
 
-    /// Whether the top-level `occurred_at` and `org_id` equal the header's.
+    /// Whether each top-level `occurred_at` and `org_id` that is present equals the header's.
     pub fn keys_match(&self) -> bool {
-        self.occurred_at == self.header.occurred_at && self.org_id == self.header.org_id
+        self.occurred_at
+            .is_none_or(|t| t == self.header.occurred_at)
+            && self.org_id.is_none_or(|o| o == self.header.org_id)
     }
 }
 

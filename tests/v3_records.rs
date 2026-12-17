@@ -799,19 +799,26 @@ fn usage_record_repeats_the_header_keys_at_the_top_level() {
         manifest::DecodeError::KeyMismatch
     );
     let mut skewed = usage();
-    skewed.org_id = Uuid::nil().into();
+    skewed.org_id = Some(Uuid::nil().into());
     assert!(!skewed.keys_match());
     assert!(manifest::conforms(RecordKind::Usage, &value(&skewed)).is_err());
 
-    // An old record without the keys, a null key and an unknown extra key are refused.
+    // A record written before 3.4.0 (no top-level keys) is accepted, as is a null key.
+    let old = std::fs::read_to_string("tests/fixtures/usage_v3_without_keys.json").unwrap();
+    let mut expect = usage();
+    expect.occurred_at = None;
+    expect.org_id = None;
+    assert_eq!(
+        manifest::decode(old.trim_end().as_bytes()),
+        Ok(manifest::Record::Usage(Box::new(expect.clone())))
+    );
+    assert_eq!(serde_json::to_string(&expect).unwrap(), old.trim_end());
+    let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+    v["org_id"] = Value::Null;
+    manifest::decode(&serde_json::to_vec(&v).unwrap()).unwrap();
+    // A mistyped key and an unknown extra key are refused.
     assert!(matches!(
-        with(&|v| {
-            v.as_object_mut().unwrap().remove("org_id");
-        }),
-        manifest::DecodeError::Manifest(_)
-    ));
-    assert!(matches!(
-        with(&|v| v["occurred_at"] = Value::Null),
+        with(&|v| v["occurred_at"] = json!("2026-12-05")),
         manifest::DecodeError::Manifest(_)
     ));
     assert!(matches!(

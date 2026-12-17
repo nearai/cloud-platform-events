@@ -259,10 +259,11 @@ pub const HEADER: &[Field] = &[
 ];
 
 /// The top-level fields a usage record repeats from its header, so a lake table can partition
-/// and sort on flat columns. Each must equal the header's value.
+/// and sort on flat columns. Optional on read (a record written before 3.4.0 has neither);
+/// when present each must equal the header's value.
 pub const USAGE_KEYS: &[Field] = &[
-    f("occurred_at", Ty::Ts, Class::Ts),
-    f("org_id", Ty::Uuid, Class::Id),
+    n("occurred_at", Ty::Ts, Class::Ts),
+    n("org_id", Ty::Uuid, Class::Id),
 ];
 
 const FLAT_PRODUCER: &[Field] = &[
@@ -826,7 +827,8 @@ fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
     } else {
         &[]
     };
-    if top.len() != 2 + keys.len() {
+    let known = |k: &str| matches!(k, "header" | "payload") || keys.iter().any(|f| f.name == k);
+    if !top.keys().all(|k| known(k)) {
         return Err(
             "record: only header, payload and the top-level keys of the kind are allowed"
                 .to_owned()
@@ -834,10 +836,8 @@ fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
         );
     }
     for field in keys {
-        let p = format!("record.{}", field.name);
-        match top.get(field.name) {
-            Some(v) => check_ty(&field.ty, v, &p)?,
-            None => return Err(format!("{p}: missing").into()),
+        if let Some(v) = top.get(field.name).filter(|v| !v.is_null()) {
+            check_ty(&field.ty, v, &format!("record.{}", field.name))?;
         }
     }
     check_object(HEADER, header, "header")?;
@@ -849,7 +849,10 @@ fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
         );
     }
     check_object(kind.payload(), payload, "payload")?;
-    if keys.iter().any(|k| top[k.name] != header[k.name]) {
+    if keys.iter().any(|k| {
+        top.get(k.name)
+            .is_some_and(|v| !v.is_null() && *v != header[k.name])
+    }) {
         return Err(Fault::KeyMismatch);
     }
     Ok(())
@@ -858,7 +861,7 @@ fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
 /// Checks a serialized record against the manifest: the header and payload fields (a flat
 /// `bi_request` has top-level fields only), their types, ranges, charsets and array sizes, the
 /// `type` and `schema_version` for `kind`, that a usage record's top-level `occurred_at` and
-/// `org_id` equal its header's, and that no field outside the manifest is present. `Err` names
+/// `org_id`, when present, equal its header's, and that no field outside the manifest is present. `Err` names
 /// the first offending path, never a value or a sender-supplied field name.
 pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
     check(kind, record).map_err(|f| match f {

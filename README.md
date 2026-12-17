@@ -17,7 +17,7 @@ Shared Rust types for usage reports and versioned message envelopes.
   infinity), meter-line gross, discount and `cost_micro`, in exact integer arithmetic.
 - `registry`: closed enums, the numeric code tables (`src_kind`, rejection reasons), `ScopeKind`
   and the `window_id` ranges with `window_kinds`.
-- `v3`: the usage, telemetry and signature records (`header` + `payload`; a usage record also repeats `occurred_at` and `org_id` at the top level), the flat `BiRequest`, the `BookedUsageRow` lake row, the `admission`
+- `v3`: the usage, telemetry and signature records (`header` + `payload`; a usage record may also repeat `occurred_at` and `org_id` at the top level), the flat `BiRequest`, the `BookedUsageRow` lake row, the `admission`
   object, and the shared functions `scopes_for`, `topic_for`, `cell_for`, `usage_partition_key`
   and `signature_partition_key`. The header carries an optional `residency`.
 - `admit`: the wire types of `POST /v1/admission/admit` (request, 200 body with `route`
@@ -57,7 +57,7 @@ producers emit v3 records. Golden vectors and wire fixtures are in
 - 2026-12-09, 3.3.1: additive to 3.3.0; `admit::Dispatch` gained `fallback_enabled` (default false). A reader of 3.3.0 ignores it; JSON without it reads as false.
 
 - 2026-12-16, 3.4.0: additive to 3.3.1.
-  - `UsageRecord` gained top-level `occurred_at` and `org_id` beside `header` and `payload`, which must equal the header's values (`UsageRecord::new` sets both from the header). The strict reader refuses a record that lacks them or whose values differ (`DecodeError::KeyMismatch`), so a record written before 3.4.0 is rejected by a 3.4.0 reader. Deploy consumers first, then producers add the fields.
+  - `UsageRecord` gained optional top-level `occurred_at` and `org_id` beside `header` and `payload`. A 3.4 reader accepts a record with or without them; when present, each must equal the header's value or the record is refused (`DecodeError::KeyMismatch`). `UsageRecord::new` sets both from the header, so a 3.4 producer always emits them. A later major may make them required once every producer is upgraded.
   - New flat event type `bi_request` (`schema_version` 1): top-level `event_type`, `schema_version`, `event_id`, `occurred_at`, `org_id`, `env`, `producer{service, build}`, then the telemetry request fields. It has no `header` or `payload`, and the strict reader refuses either as an unknown field. Telemetry v1 is unchanged.
   - New lake row `v3::BookedUsageRow` (not a wire event), with its schema in `schema/lake-rows.schema.json`.
 

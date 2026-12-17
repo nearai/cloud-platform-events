@@ -4,11 +4,11 @@
 
 Additive to 3.3.1.
 
-- `UsageRecord` has top-level `occurred_at` and `org_id` beside `header` and `payload`.
-  They must equal `header.occurred_at` and `header.org_id`; `UsageRecord::new` sets both
-  from the header. The strict reader refuses a record that lacks them or whose values
-  differ (`DecodeError::KeyMismatch`). A record written before 3.4.0 is therefore rejected
-  by a 3.4.0 reader: deploy consumers first, then have producers add the fields.
+- `UsageRecord` has optional top-level `occurred_at` and `org_id` beside `header` and
+  `payload`. A 3.4 reader accepts a record with or without them. When present, each must
+  equal the header value, or the reader refuses the record (`DecodeError::KeyMismatch`).
+  `UsageRecord::new` sets both from the header, so a 3.4 producer always emits them. A later
+  major may make them required once every producer is upgraded.
 - New flat event type `bi_request` (`schema_version` 1): `event_type`, `schema_version`,
   `event_id`, `occurred_at`, `org_id`, `env`, `producer{service, build}`, then the fields
   of the telemetry payload with the same types and classes. No `header` or `payload`;

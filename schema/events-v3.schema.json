@@ -1471,19 +1471,33 @@
           "type": "object"
         },
         "occurred_at": {
-          "format": "date-time",
-          "maxLength": 27,
-          "minLength": 27,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
-          "type": "string",
+          "anyOf": [
+            {
+              "format": "date-time",
+              "maxLength": 27,
+              "minLength": 27,
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "x-class": "ts"
         },
         "org_id": {
-          "format": "uuid",
-          "maxLength": 36,
-          "minLength": 36,
-          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-          "type": "string",
+          "anyOf": [
+            {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "x-class": "id"
         },
         "payload": {
