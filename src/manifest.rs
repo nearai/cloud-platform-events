@@ -9,7 +9,6 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::balance_change::BalanceChangeRecord;
 use crate::ids::MAX_ATTEMPT;
 use crate::money::MAX_JSON_INT;
 use crate::registry::{
@@ -18,8 +17,8 @@ use crate::registry::{
 };
 use crate::usage_v2::SignatureKind;
 use crate::v3::{
-    BiRequest, SignatureRecord, TelemetryRecord, UsageRecord, MAX_BILLED_ATTEMPTS,
-    MAX_CREDIT_SHARES, MAX_METERS, MAX_RECORD_BYTES, MAX_SCOPES,
+    SignatureRecord, TelemetryRecord, UsageRecord, MAX_BILLED_ATTEMPTS, MAX_METERS,
+    MAX_RECORD_BYTES, MAX_SCOPES,
 };
 
 /// What a field is. There is deliberately no variant for free text.
@@ -147,8 +146,6 @@ pub enum Ty {
     /// Exactly `n` lowercase hex digits.
     Hex(usize),
     Enum(&'static [&'static str]),
-    /// An `i64` as a canonical decimal string.
-    Decimal,
     Array {
         min: usize,
         max: usize,
@@ -256,76 +253,6 @@ pub const HEADER: &[Field] = &[
     f("emitted_at", Ty::Ts, Class::Ts),
     n("trace_id", Ty::Hex(32), Class::Id),
     n("residency", RESIDENCY, Class::Id),
-];
-
-/// The top-level fields a usage record repeats from its header, so a lake table can partition
-/// and sort on flat columns. Optional now, required in a future major: a record written before
-/// 3.4.0 has neither, so each may be absent but never null. When present each must equal the
-/// header's value. A 3.4 producer always emits both.
-pub const USAGE_KEYS: &[Field] = &[
-    f("occurred_at", Ty::Ts, Class::Ts),
-    f("org_id", Ty::Uuid, Class::Id),
-];
-
-const FLAT_PRODUCER: &[Field] = &[
-    f("service", Ty::Enum(Service::NAMES), Class::Enum),
-    f("build", Ty::Hex(40), Class::Digest),
-];
-
-/// Top-level fields of a `bi_request` record before the request fields, which are
-/// [`TELEMETRY`]. `event_type` and `schema_version` are fixed in the schema.
-pub const BI_HEAD: &[Field] = &[
-    f("event_type", Ty::Enum(EventType::NAMES), Class::Enum),
-    f("schema_version", int(1, u16::MAX as i64), Class::Ver),
-    f("event_id", Ty::Uuid, Class::Id),
-    f("occurred_at", Ty::Ts, Class::Ts),
-    f("org_id", Ty::Uuid, Class::Id),
-    f("env", Ty::Enum(Env::NAMES), Class::Enum),
-    obj("producer", FLAT_PRODUCER),
-];
-
-const CREDIT_SHARE: &[Field] = &[
-    f("source", int(0, i16::MAX as i64), Class::Enum),
-    f("nano", SAFE, Class::Money),
-];
-
-/// Fields of a booked usage lake row (not a wire record).
-pub const BOOKED_USAGE_ROW: &[Field] = &[
-    f("occurred_at", Ty::Ts, Class::Ts),
-    f("org_id", Ty::Uuid, Class::Id),
-    f("request_id", Ty::Uuid, Class::Id),
-    f("attempt", ATTEMPT, Class::Count),
-    f("booked_at", Ty::Ts, Class::Ts),
-    n("workspace_id", Ty::Uuid, Class::Id),
-    n("api_key_id", Ty::Uuid, Class::Id),
-    f("product", Ty::Enum(Product::NAMES), Class::Enum),
-    f("model_id", string(128, CharSet::CatalogId), Class::Id),
-    n("provider_id", string(64, CharSet::CatalogId), Class::Id),
-    f("outcome", Ty::Enum(Outcome::NAMES), Class::Enum),
-    f("billing_basis", Ty::Enum(BillingBasis::NAMES), Class::Enum),
-    f("status", Ty::Enum(UsageStatus::NAMES), Class::Enum),
-    f(
-        "meters",
-        Ty::Array {
-            min: 0,
-            max: MAX_METERS,
-            item: &Ty::Object(METER_LINE),
-        },
-        Class::Count,
-    ),
-    f("catalog_version", SAFE, Class::Ver),
-    f("gross_nano", SAFE, Class::Money),
-    f("charged_nano", SAFE, Class::Money),
-    f(
-        "credit_split",
-        Ty::Array {
-            min: 0,
-            max: MAX_CREDIT_SHARES,
-            item: &Ty::Object(CREDIT_SHARE),
-        },
-        Class::Money,
-    ),
-    f("org_seq", SAFE, Class::Ver),
 ];
 
 const SCOPE: &[Field] = &[
@@ -492,45 +419,6 @@ pub const SIGNATURE: &[Field] = &[
     f("created_at", Ty::Ts, Class::Ts),
 ];
 
-const BC_SIG: &[Field] = &[
-    f("kid", string(32, CharSet::Ident), Class::Id),
-    f("alg", Ty::Enum(SigAlg::NAMES), Class::Enum),
-    f(
-        "sig",
-        Ty::Str {
-            max: 128,
-            set: CharSet::Base64,
-        },
-        Class::Digest,
-    ),
-];
-
-/// Balance-change payload fields (`schema_version` 1). Money is a decimal string.
-pub const BALANCE_CHANGE: &[Field] = &[
-    f("dp", DP, Class::Id),
-    f("scope_kind", int(0, i16::MAX as i64), Class::Enum),
-    f("scope_id", Ty::Uuid, Class::Id),
-    f(
-        "window_id",
-        int(i32::MIN as i64, i32::MAX as i64),
-        Class::Id,
-    ),
-    f("ver", SAFE, Class::Ver),
-    f("risk_class", int(0, 1), Class::Enum),
-    f("verdict", int(0, 1), Class::Enum),
-    n("stop_reason", int(1, 4), Class::Enum),
-    f("tier", int(0, 2), Class::Enum),
-    f("epoch", SAFE, Class::Ver),
-    f("remaining_nano", Ty::Decimal, Class::Money),
-    f("applied_micro", Ty::Decimal, Class::Money),
-    f("parked_micro", Ty::Decimal, Class::Money),
-    f("x_nano", Ty::Decimal, Class::Money),
-    f("threshold_nano", Ty::Decimal, Class::Money),
-    f("cfg", Ty::Bool, Class::Enum),
-    f("deleted", Ty::Bool, Class::Enum),
-    obj("sig", BC_SIG),
-];
-
 /// The record kinds that have a payload manifest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -538,9 +426,6 @@ pub enum RecordKind {
     Usage,
     Telemetry,
     Signature,
-    BalanceChange,
-    /// Flat: the request fields sit beside [`BI_HEAD`], with no header or payload.
-    BiRequest,
 }
 
 impl RecordKind {
@@ -549,8 +434,6 @@ impl RecordKind {
         RecordKind::Usage,
         RecordKind::Telemetry,
         RecordKind::Signature,
-        RecordKind::BalanceChange,
-        RecordKind::BiRequest,
     ];
 
     /// The header `type`.
@@ -559,25 +442,21 @@ impl RecordKind {
             Self::Usage => EventType::Usage,
             Self::Telemetry => EventType::Telemetry,
             Self::Signature => EventType::Signature,
-            Self::BalanceChange => EventType::BalanceChange,
-            Self::BiRequest => EventType::BiRequest,
         }
     }
 
-    /// The payload fields; for a flat record, the fields after [`BI_HEAD`].
+    /// The payload fields.
     pub fn payload(self) -> &'static [Field] {
         match self {
             Self::Usage => USAGE,
-            Self::Telemetry | Self::BiRequest => TELEMETRY,
+            Self::Telemetry => TELEMETRY,
             Self::Signature => SIGNATURE,
-            Self::BalanceChange => BALANCE_CHANGE,
         }
     }
 }
 
 const UUID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 const TS_PATTERN: &str = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$";
-const DECIMAL_PATTERN: &str = "^(0|-?[1-9][0-9]*)$";
 
 fn ty_schema(ty: &Ty) -> Value {
     match ty {
@@ -592,8 +471,6 @@ fn ty_schema(ty: &Ty) -> Value {
         Ty::Hex(len) => json!({"type": "string", "minLength": len, "maxLength": len,
             "pattern": format!("^[0-9a-f]{{{len}}}$")}),
         Ty::Enum(values) => json!({"type": "string", "enum": values}),
-        Ty::Decimal => json!({"type": "string", "minLength": 1, "maxLength": 20,
-            "pattern": DECIMAL_PATTERN}),
         Ty::Array { min, max, item } => json!({"type": "array", "minItems": min,
             "maxItems": max, "items": ty_schema(item)}),
         Ty::Object(fields) => object_schema(fields, &Map::new()),
@@ -631,39 +508,22 @@ fn object_schema(fields: &[Field], fixed: &Map<String, Value>) -> Value {
 
 fn record_schema(kind: RecordKind) -> Value {
     let t = kind.event_type();
-    let version = json!({"const": t.schema_version(), "x-class": "ver"});
-    if kind == RecordKind::BiRequest {
-        let mut fixed = Map::new();
-        fixed.insert(
-            "event_type".into(),
-            json!({"const": t.as_str(), "x-class": "enum"}),
-        );
-        fixed.insert("schema_version".into(), version);
-        return object_schema(&bi_request_fields(), &fixed);
-    }
     let mut fixed = Map::new();
     fixed.insert(
         "type".into(),
         json!({"const": t.as_str(), "x-class": "enum"}),
     );
-    fixed.insert("schema_version".into(), version);
-    let mut props = Map::new();
-    let mut required = Vec::new();
-    if kind == RecordKind::Usage {
-        for field in USAGE_KEYS {
-            props.insert(field.name.to_owned(), field_schema(field));
-        }
-    }
-    props.insert("header".into(), object_schema(HEADER, &fixed));
-    props.insert("payload".into(), object_schema(kind.payload(), &Map::new()));
-    required.extend(["header", "payload"]);
-    json!({"type": "object", "properties": props, "required": required,
+    fixed.insert(
+        "schema_version".into(),
+        json!({"const": t.schema_version(), "x-class": "ver"}),
+    );
+    json!({"type": "object",
+        "properties": {
+            "header": object_schema(HEADER, &fixed),
+            "payload": object_schema(kind.payload(), &Map::new()),
+        },
+        "required": ["header", "payload"],
         "additionalProperties": false})
-}
-
-/// Every top-level field of a `bi_request` record, in wire order.
-fn bi_request_fields() -> Vec<Field> {
-    BI_HEAD.iter().chain(TELEMETRY).copied().collect()
 }
 
 /// The JSON Schema of every v3 record, generated from the manifest. Producers in any language
@@ -685,34 +545,6 @@ pub fn schema() -> Value {
         "oneOf": one_of,
         "$defs": defs,
     })
-}
-
-/// The JSON Schema of the lake rows (not wire records), generated from the manifest. Kept
-/// apart from [`schema`] so a lake row never counts as a wire record.
-pub fn lake_schema() -> Value {
-    json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "cloud-platform-events lake rows",
-        "description": "Generated from the field manifest; do not edit.",
-        "oneOf": [{"$ref": "#/$defs/booked_usage_row"}],
-        "$defs": {"booked_usage_row": object_schema(BOOKED_USAGE_ROW, &Map::new())},
-    })
-}
-
-/// Checks a serialized booked usage row against the manifest, field by field: types, ranges,
-/// charsets, array sizes and unknown fields. `Err` names the first offending path.
-pub fn conforms_lake_row(row: &Value) -> Result<(), String> {
-    match row {
-        Value::Object(map) => check_object(BOOKED_USAGE_ROW, map, "row"),
-        _ => Err("row: not an object".into()),
-    }
-}
-
-/// [`lake_schema`] as the pretty-printed text committed under `schema/`, with a trailing newline.
-pub fn lake_schema_json() -> String {
-    let mut text = serde_json::to_string_pretty(&lake_schema()).expect("a schema value serializes");
-    text.push('\n');
-    text
 }
 
 /// [`schema`] as the pretty-printed text committed under `schema/`, with a trailing newline.
@@ -759,10 +591,6 @@ fn check_ty(ty: &Ty, v: &Value, path: &str) -> Result<(), String> {
                 bad("value outside the registry")
             }
         }
-        (Ty::Decimal, Value::String(s)) => match s.parse::<i64>() {
-            Ok(i) if i.to_string() == *s => Ok(()),
-            _ => bad("not a canonical decimal i64"),
-        },
         (Ty::Array { min, max, item }, Value::Array(items)) => {
             if !(*min..=*max).contains(&items.len()) {
                 return bad("array length out of range");
@@ -796,89 +624,28 @@ fn check_object(fields: &[Field], map: &Map<String, Value>, path: &str) -> Resul
     Ok(())
 }
 
-/// Why a record failed its check.
-enum Fault {
-    Manifest(String),
-    KeyMismatch,
-}
-
-impl From<String> for Fault {
-    fn from(s: String) -> Self {
-        Self::Manifest(s)
-    }
-}
-
-fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
+/// Checks a serialized record against the manifest: the header and payload fields, their
+/// types, ranges, charsets and array sizes, the header `type` and `schema_version` for `kind`,
+/// and that no field outside the manifest is present. `Err` names the first offending path,
+/// never a value or a sender-supplied field name.
+pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
     let Value::Object(top) = record else {
-        return Err("record: not an object".to_owned().into());
+        return Err("record: not an object".into());
     };
-    let t = kind.event_type();
-    if kind == RecordKind::BiRequest {
-        check_object(&bi_request_fields(), top, "record")?;
-        if top["event_type"] != t.as_str() || top["schema_version"] != t.schema_version() {
-            return Err(
-                "record: event_type or schema_version does not match the record kind"
-                    .to_owned()
-                    .into(),
-            );
-        }
-        return Ok(());
-    }
     let (Some(Value::Object(header)), Some(Value::Object(payload))) =
         (top.get("header"), top.get("payload"))
     else {
-        return Err("record: header and payload objects required"
-            .to_owned()
-            .into());
+        return Err("record: header and payload objects required".into());
     };
-    let keys = if kind == RecordKind::Usage {
-        USAGE_KEYS
-    } else {
-        &[]
-    };
-    let known = |k: &str| matches!(k, "header" | "payload") || keys.iter().any(|f| f.name == k);
-    if !top.keys().all(|k| known(k)) {
-        return Err(
-            "record: only header, payload and the top-level keys of the kind are allowed"
-                .to_owned()
-                .into(),
-        );
-    }
-    for field in keys {
-        if let Some(v) = top.get(field.name) {
-            check_ty(&field.ty, v, &format!("record.{}", field.name))?;
-        }
+    if top.len() != 2 {
+        return Err("record: only header and payload are allowed".into());
     }
     check_object(HEADER, header, "header")?;
+    let t = kind.event_type();
     if header["type"] != t.as_str() || header["schema_version"] != t.schema_version() {
-        return Err(
-            "header: type or schema_version does not match the record kind"
-                .to_owned()
-                .into(),
-        );
+        return Err("header: type or schema_version does not match the record kind".into());
     }
-    check_object(kind.payload(), payload, "payload")?;
-    if keys
-        .iter()
-        .any(|k| top.get(k.name).is_some_and(|v| *v != header[k.name]))
-    {
-        return Err(Fault::KeyMismatch);
-    }
-    Ok(())
-}
-
-/// Checks a serialized record against the manifest: the header and payload fields (a flat
-/// `bi_request` has top-level fields only), their types, ranges, charsets and array sizes, the
-/// `type` and `schema_version` for `kind`, that a usage record's top-level `occurred_at` and
-/// `org_id`, when present, equal its header's, and that no field outside the manifest is present. `Err` names
-/// the first offending path, never a value or a sender-supplied field name.
-pub fn conforms(kind: RecordKind, record: &Value) -> Result<(), String> {
-    check(kind, record).map_err(|f| match f {
-        Fault::Manifest(s) => s,
-        Fault::KeyMismatch => {
-            "record: top-level occurred_at or org_id differs from the header".into()
-        }
-    })
+    check_object(kind.payload(), payload, "payload")
 }
 
 /// Parses JSON, refusing any object that repeats a key at any depth. A plain parse keeps the
@@ -957,8 +724,6 @@ pub enum Record {
     Usage(Box<UsageRecord>),
     Telemetry(Box<TelemetryRecord>),
     Signature(Box<SignatureRecord>),
-    BalanceChange(Box<BalanceChangeRecord>),
-    BiRequest(Box<BiRequest>),
 }
 
 /// Why [`decode`] refused a record. Never carries record content.
@@ -973,33 +738,24 @@ pub enum DecodeError {
     Type,
     /// Outside the manifest; the string is the first offending path.
     Manifest(String),
-    /// A usage record whose top-level `occurred_at` or `org_id` differs from its header's.
-    KeyMismatch,
 }
 
 /// The one strict decoder: size bound, JSON (a repeated object key is refused), the header `type` selecting the kind, then
 /// [`conforms`] (so the wrong `type` or `schema_version` for the kind, an out-of-charset
-/// string, a missing required field such as a balance-change `sig`, or an unknown field is
+/// string, a missing required field, or an unknown field is
 /// refused), and only then the typed record.
 pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
     if bytes.len() > MAX_RECORD_BYTES {
         return Err(DecodeError::TooLarge);
     }
     let value = parse_strict(bytes).ok_or(DecodeError::Json)?;
-    // A flat record names its type at the top level; every other record in its header.
-    let flat = value["event_type"].as_str() == Some(EventType::BiRequest.as_str());
     let kind = match value["header"]["type"].as_str() {
-        _ if flat => RecordKind::BiRequest,
         Some("usage") => RecordKind::Usage,
         Some("telemetry") => RecordKind::Telemetry,
         Some("signature") => RecordKind::Signature,
-        Some("balance_change") => RecordKind::BalanceChange,
         _ => return Err(DecodeError::Type),
     };
-    check(kind, &value).map_err(|f| match f {
-        Fault::Manifest(s) => DecodeError::Manifest(s),
-        Fault::KeyMismatch => DecodeError::KeyMismatch,
-    })?;
+    conforms(kind, &value).map_err(DecodeError::Manifest)?;
     // The manifest accepted it, so a typed failure here can only be a stricter type rule.
     let typed = |_| DecodeError::Manifest("record".into());
     Ok(match kind {
@@ -1009,12 +765,6 @@ pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
         }
         RecordKind::Signature => {
             Record::Signature(Box::new(serde_json::from_value(value).map_err(typed)?))
-        }
-        RecordKind::BalanceChange => {
-            Record::BalanceChange(Box::new(serde_json::from_value(value).map_err(typed)?))
-        }
-        RecordKind::BiRequest => {
-            Record::BiRequest(Box::new(serde_json::from_value(value).map_err(typed)?))
         }
     })
 }

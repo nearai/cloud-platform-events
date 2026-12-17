@@ -35,9 +35,6 @@ wire_enum! {
         Usage = "usage",
         Telemetry = "telemetry",
         Signature = "signature",
-        BalanceChange = "balance_change",
-        /// A flat per-request record: no `header`/`payload` nesting.
-        BiRequest = "bi_request",
     }
 }
 
@@ -46,13 +43,13 @@ impl EventType {
     pub fn schema_version(self) -> u16 {
         match self {
             Self::Usage => 3,
-            Self::Telemetry | Self::Signature | Self::BalanceChange | Self::BiRequest => 1,
+            Self::Telemetry | Self::Signature => 1,
         }
     }
 }
 
 wire_enum! {
-    /// Signature algorithm of a receipt or a balance-change record.
+    /// Signature algorithm of a receipt.
     SigAlg { Ed25519 = "ed25519" }
 }
 

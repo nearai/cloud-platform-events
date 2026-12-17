@@ -14,7 +14,7 @@ rule that binds this crate is stated there or here.
 
 | Owner | Owns | Interface others use | Never does |
 |---|---|---|---|
-| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types. The v3 schema is in the public modules `ids`, `money`, `registry`, `v3`, `balance_change` and `manifest`, and the `admit` call's wire types in `admit`; a v3 record is read with `manifest::decode`, not `parse_message` | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json`, `uuid` |
+| `cloud-platform-events` (this crate) | The envelope, the `type` and `v` of each message, the producer enum, each payload type, the tolerant reader | `UsageEnvelope`, `UsageEnvelopeV2`, `Producer`, `ParsedMessage`, `EnvelopeError`, `parse_message`, `CURRENT_USAGE_VERSION`, `InternalUsageReport`, `InternalUsageReportV2` and the other payload types. The v3 schema is in the public modules `ids`, `money`, `registry`, `v3` and `manifest`, and the `admit` call's wire types in `admit`; a v3 record is read with `manifest::decode`, not `parse_message` | Any I/O. Business logic. Free-text fields taken from requests or responses. Dependencies beyond `jiff`, `serde`, `serde_json`, `uuid` |
 | cloud-api, the request type (`crates/api/src/routes/usage.rs`) | Its own HTTP request type and the HTTP body builder | The same JSON value (field names, types and values), checked by a contract test | Changing the payload here without the contract test |
 
 The crate has no other owner. A second type with the same meaning elsewhere is a finding.
@@ -42,7 +42,7 @@ Wire shape, for every message:
 
 The reader reports, and does not fail on, a message whose `type` it does not handle
 (`ParsedMessage::UnknownType`) or whose `v` it does not support (`ParsedMessage::UnknownVersion`). Versions 1 and 2 are read by `parse_message`: `ParsedMessage::Usage` is version 1
-and `ParsedMessage::UsageV2` is version 2. Version 3 records (usage, telemetry, balance change) are a separate schema read by `manifest::decode`.
+and `ParsedMessage::UsageV2` is version 2. Version 3 records (usage, telemetry, signature) are a separate schema read by `manifest::decode`.
 Those are for the consumer to refuse without deleting the message. A message that is not JSON, not
 an object, or missing a required field is an `EnvelopeError`. Error values carry a category and a
 position, never the input text.

@@ -4,9 +4,9 @@
 //! consumer use it; nobody hand-writes the JSON.
 //!
 //! The v1 and v2 usage messages are the root items below. The v3 schema (identifiers, money,
-//! registries, usage, telemetry and balance-change records, and the field manifest and JSON
+//! registries, usage, telemetry and signature records, and the field manifest and JSON
 //! Schema generated from it) lives in the public modules [`ids`], [`money`], [`registry`],
-//! [`v3`], [`balance_change`] and [`manifest`]. The wire types of the `admit` call are in
+//! [`v3`] and [`manifest`]. The wire types of the `admit` call are in
 //! [`admit`]. Its crate semver is unrelated to its usage
 //! `schema_version` (3).
 
@@ -17,7 +17,6 @@
 //! `uuid` crate, so a `uuid` major bump is a breaking change here.
 
 pub mod admit;
-pub mod balance_change;
 mod envelope;
 pub mod ids;
 pub mod manifest;

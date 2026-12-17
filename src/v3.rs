@@ -31,8 +31,6 @@ pub const MAX_SCOPES: usize = 32;
 pub const MAX_BILLED_ATTEMPTS: usize = 64;
 /// Most meter lines in one event.
 pub const MAX_METERS: usize = 16;
-/// Most funding sources in one booked row.
-pub const MAX_CREDIT_SHARES: usize = 8;
 
 /// A UUID on the wire: lowercase, hyphenated. Any other spelling is refused on read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -281,51 +279,11 @@ impl UsagePayload {
     }
 }
 
-/// Reads a field that may be absent but never `null`: the value is read as `T`, so `null` is
-/// an error, and an absent field takes the `default`.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
-}
-
-/// A usage event. `occurred_at` and `org_id` repeat the header values at the top level so a
-/// lake table can partition and sort on flat columns. A reader accepts a record without them
-/// (written before 3.4.0) and refuses one whose top-level values differ from the header's.
-/// [`UsageRecord::new`] always sets both.
+/// A usage event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub occurred_at: Option<Ts>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub org_id: Option<Id>,
     pub header: Header,
     pub payload: UsagePayload,
-}
-
-impl UsageRecord {
-    /// A record whose top-level `occurred_at` and `org_id` are taken from the header.
-    pub fn new(header: Header, payload: UsagePayload) -> Self {
-        Self {
-            occurred_at: Some(header.occurred_at),
-            org_id: Some(header.org_id),
-            header,
-            payload,
-        }
-    }
-
-    /// Whether each top-level `occurred_at` and `org_id` that is present equals the header's.
-    pub fn keys_match(&self) -> bool {
-        self.occurred_at
-            .is_none_or(|t| t == self.header.occurred_at)
-            && self.org_id.is_none_or(|o| o == self.header.org_id)
-    }
 }
 
 /// Payload of a telemetry event: one request, including refused ones. No caller-supplied
@@ -365,146 +323,6 @@ pub struct TelemetryPayload {
 pub struct TelemetryRecord {
     pub header: Header,
     pub payload: TelemetryPayload,
-}
-
-/// Producer of a flat record: the service and its build.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FlatProducer {
-    pub service: Service,
-    /// 40-hex build id.
-    pub build: String,
-}
-
-/// A `bi_request` record (`schema_version` 1): one request as flat top-level fields, with no
-/// `header` or `payload`. The request fields are those of [`TelemetryPayload`], with the same
-/// types and bounds. `org_id` is the nil UUID only for an unauthenticated request.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BiRequest {
-    pub event_type: EventType,
-    pub schema_version: u16,
-    pub event_id: Id,
-    pub occurred_at: Ts,
-    pub org_id: Id,
-    pub env: Env,
-    pub producer: FlatProducer,
-    pub request_id: Id,
-    #[serde(default)]
-    pub attempt: Option<u16>,
-    pub dp: String,
-    #[serde(default)]
-    pub api_key_id: Option<Id>,
-    #[serde(default)]
-    pub workspace_id: Option<Id>,
-    #[serde(default)]
-    pub product: Option<Product>,
-    #[serde(default)]
-    pub model_id: Option<String>,
-    pub admit_status: AdmitStatus,
-    pub http_status: u16,
-    pub error_type: ErrorType,
-    #[serde(default)]
-    pub tier: Option<Tier>,
-    #[serde(default)]
-    pub ttft_ms: Option<u32>,
-    #[serde(default)]
-    pub duration_ms: Option<u32>,
-    #[serde(default)]
-    pub queue_ms: Option<u32>,
-    #[serde(default)]
-    pub meters: Option<Vec<MeterLine>>,
-    pub cache: CacheState,
-}
-
-/// How much of a booked request one funding source paid, in nano-USD.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreditShare {
-    /// The ledger's credit type code, `0..=i16::MAX`.
-    pub source: i16,
-    pub nano: i64,
-}
-
-/// Why [`BookedUsageRow::validate`] refused a row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RowError {
-    /// A share is negative.
-    NegativeShare,
-    /// A field is outside the bounds the manifest (and so the lake schema) gives it: a range,
-    /// an array length, or a charset.
-    OutOfBounds,
-    /// Two shares name the same source.
-    DuplicateSource,
-    /// The shares do not sum to `charged_nano`.
-    SplitMismatch,
-    /// `charged_nano` exceeds `gross_nano`.
-    ChargedAboveGross,
-}
-
-/// One booked attempt as the ledger wrote it to the lake. It is a lake row, not a wire event:
-/// it has no [`EventType`], and its schema is `schema/lake-rows.schema.json`. `occurred_at` and
-/// `org_id` are the partition and sort columns. `charged_nano` and `credit_split` are final at
-/// posting, and each `source` is the ledger's numeric credit-source code.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BookedUsageRow {
-    pub occurred_at: Ts,
-    pub org_id: Id,
-    pub request_id: Id,
-    /// At most [`MAX_ATTEMPT`].
-    pub attempt: u16,
-    /// The ledger transaction time.
-    pub booked_at: Ts,
-    #[serde(default)]
-    pub workspace_id: Option<Id>,
-    #[serde(default)]
-    pub api_key_id: Option<Id>,
-    pub product: Product,
-    pub model_id: String,
-    #[serde(default)]
-    pub provider_id: Option<String>,
-    pub outcome: Outcome,
-    pub billing_basis: BillingBasis,
-    pub status: UsageStatus,
-    pub meters: Vec<MeterLine>,
-    pub catalog_version: i64,
-    pub gross_nano: i64,
-    /// After discounts.
-    pub charged_nano: i64,
-    pub credit_split: Vec<CreditShare>,
-    /// The org's ledger sequence number of the booking.
-    pub org_seq: i64,
-}
-
-impl BookedUsageRow {
-    /// Every bound of `schema/lake-rows.schema.json` (checked against the manifest that
-    /// generates it), then the cross-field rules: every share is at least 0, no source repeats,
-    /// the shares sum to `charged_nano`, and `charged_nano` is at most `gross_nano`. A row that
-    /// passes also matches the schema. Call it before writing a row and after reading one.
-    pub fn validate(&self) -> Result<(), RowError> {
-        if self.credit_split.iter().any(|c| c.nano < 0) {
-            return Err(RowError::NegativeShare);
-        }
-        let value = serde_json::to_value(self).map_err(|_| RowError::OutOfBounds)?;
-        crate::manifest::conforms_lake_row(&value).map_err(|_| RowError::OutOfBounds)?;
-        let mut seen = std::collections::HashSet::new();
-        if !self.credit_split.iter().all(|c| seen.insert(c.source)) {
-            return Err(RowError::DuplicateSource);
-        }
-        let sum = self
-            .credit_split
-            .iter()
-            .try_fold(0i64, |a, c| a.checked_add(c.nano));
-        if sum != Some(self.charged_nano) {
-            return Err(RowError::SplitMismatch);
-        }
-        if self.charged_nano > self.gross_nano {
-            return Err(RowError::ChargedAboveGross);
-        }
-        Ok(())
-    }
 }
 
 /// Payload of a signature record (`schema_version` 1): one stored response signature, for one
@@ -621,7 +439,7 @@ pub fn signature_partition_key(org_id: &Uuid, request_id: &Uuid) -> String {
 }
 
 /// `partition_key` of a usage event: `org_id`, or `org_id:<n>` when leases are on and the
-/// holder is a shard holder `<dp>:<n>`. Telemetry uses `request_id`, balance_change `org_id`.
+/// holder is a shard holder `<dp>:<n>`. Telemetry uses `request_id`.
 pub fn usage_partition_key(org_id: &Uuid, holder: Option<&str>, leases_enabled: bool) -> String {
     match holder.and_then(holder_shard) {
         Some(Some(n)) if leases_enabled => format!("{org_id}:{n}"),
