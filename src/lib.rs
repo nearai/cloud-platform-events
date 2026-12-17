@@ -22,6 +22,7 @@ mod envelope;
 pub mod ids;
 pub mod manifest;
 pub mod money;
+pub mod receipt;
 pub mod registry;
 mod usage;
 mod usage_v2;
