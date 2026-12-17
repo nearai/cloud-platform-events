@@ -803,7 +803,7 @@ fn usage_record_repeats_the_header_keys_at_the_top_level() {
     assert!(!skewed.keys_match());
     assert!(manifest::conforms(RecordKind::Usage, &value(&skewed)).is_err());
 
-    // A record written before 3.4.0 (no top-level keys) is accepted, as is a null key.
+    // A record written before 3.4.0 (no top-level keys) is accepted; a null key is not.
     let old = std::fs::read_to_string("tests/fixtures/usage_v3_without_keys.json").unwrap();
     let mut expect = usage();
     expect.occurred_at = None;
@@ -813,9 +813,16 @@ fn usage_record_repeats_the_header_keys_at_the_top_level() {
         Ok(manifest::Record::Usage(Box::new(expect.clone())))
     );
     assert_eq!(serde_json::to_string(&expect).unwrap(), old.trim_end());
-    let mut v: Value = serde_json::from_slice(&bytes).unwrap();
-    v["org_id"] = Value::Null;
-    manifest::decode(&serde_json::to_vec(&v).unwrap()).unwrap();
+    for key in ["org_id", "occurred_at"] {
+        assert!(matches!(
+            with(&|v| v[key] = Value::Null),
+            manifest::DecodeError::Manifest(_)
+        ));
+    }
+    // The schema lists neither key as required.
+    let schema = manifest::schema();
+    let required = &schema["$defs"]["usage_record"]["required"];
+    assert_eq!(required, &json!(["header", "payload"]));
     // A mistyped key and an unknown extra key are refused.
     assert!(matches!(
         with(&|v| v["occurred_at"] = json!("2026-12-05")),
@@ -964,4 +971,39 @@ fn committed_lake_schema_matches_the_manifest() {
     let mut offenders = Vec::new();
     walk(&manifest::lake_schema(), &mut offenders);
     assert!(offenders.is_empty(), "{offenders:#?}");
+}
+
+#[test]
+fn booked_usage_row_validate_enforces_the_split() {
+    booked_row().validate().unwrap();
+    let bad = |f: &dyn Fn(&mut BookedUsageRow)| {
+        let mut r = booked_row();
+        f(&mut r);
+        r.validate().unwrap_err()
+    };
+    assert_eq!(
+        bad(&|r| r.credit_split[0].nano = 1),
+        RowError::SplitMismatch
+    );
+    assert_eq!(
+        bad(&|r| r.credit_split[1].source = 1),
+        RowError::DuplicateSource
+    );
+    assert_eq!(
+        bad(&|r| {
+            r.credit_split[0].nano = -1;
+            r.credit_split[1].nano = 1_000_001;
+        }),
+        RowError::NegativeShare
+    );
+    assert_eq!(
+        bad(&|r| r.gross_nano = 999_999),
+        RowError::ChargedAboveGross
+    );
+    // A row with no split is valid only when nothing was charged.
+    let mut free = booked_row();
+    free.credit_split.clear();
+    assert_eq!(free.validate(), Err(RowError::SplitMismatch));
+    free.charged_nano = 0;
+    free.validate().unwrap();
 }

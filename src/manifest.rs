@@ -259,11 +259,12 @@ pub const HEADER: &[Field] = &[
 ];
 
 /// The top-level fields a usage record repeats from its header, so a lake table can partition
-/// and sort on flat columns. Optional on read (a record written before 3.4.0 has neither);
-/// when present each must equal the header's value.
+/// and sort on flat columns. Optional now, required in a future major: a record written before
+/// 3.4.0 has neither, so each may be absent but never null. When present each must equal the
+/// header's value. A 3.4 producer always emits both.
 pub const USAGE_KEYS: &[Field] = &[
-    n("occurred_at", Ty::Ts, Class::Ts),
-    n("org_id", Ty::Uuid, Class::Id),
+    f("occurred_at", Ty::Ts, Class::Ts),
+    f("org_id", Ty::Uuid, Class::Id),
 ];
 
 const FLAT_PRODUCER: &[Field] = &[
@@ -651,7 +652,6 @@ fn record_schema(kind: RecordKind) -> Value {
     if kind == RecordKind::Usage {
         for field in USAGE_KEYS {
             props.insert(field.name.to_owned(), field_schema(field));
-            required.push(field.name);
         }
     }
     props.insert("header".into(), object_schema(HEADER, &fixed));
@@ -836,7 +836,7 @@ fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
         );
     }
     for field in keys {
-        if let Some(v) = top.get(field.name).filter(|v| !v.is_null()) {
+        if let Some(v) = top.get(field.name) {
             check_ty(&field.ty, v, &format!("record.{}", field.name))?;
         }
     }
@@ -849,10 +849,10 @@ fn check(kind: RecordKind, record: &Value) -> Result<(), Fault> {
         );
     }
     check_object(kind.payload(), payload, "payload")?;
-    if keys.iter().any(|k| {
-        top.get(k.name)
-            .is_some_and(|v| !v.is_null() && *v != header[k.name])
-    }) {
+    if keys
+        .iter()
+        .any(|k| top.get(k.name).is_some_and(|v| *v != header[k.name]))
+    {
         return Err(Fault::KeyMismatch);
     }
     Ok(())

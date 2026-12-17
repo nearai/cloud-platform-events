@@ -412,9 +412,24 @@ pub struct CreditShare {
     pub nano: i64,
 }
 
+/// Why [`BookedUsageRow::validate`] refused a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RowError {
+    /// A share is negative.
+    NegativeShare,
+    /// Two shares name the same source.
+    DuplicateSource,
+    /// The shares do not sum to `charged_nano`.
+    SplitMismatch,
+    /// `charged_nano` exceeds `gross_nano`.
+    ChargedAboveGross,
+}
+
 /// One booked attempt as the ledger wrote it to the lake. It is a lake row, not a wire event:
 /// it has no [`EventType`], and its schema is `schema/lake-rows.schema.json`. `occurred_at` and
-/// `org_id` are the partition and sort columns.
+/// `org_id` are the partition and sort columns. `charged_nano` and `credit_split` are final at
+/// posting, and each `source` is the ledger's numeric credit-source code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookedUsageRow {
@@ -444,6 +459,32 @@ pub struct BookedUsageRow {
     pub credit_split: Vec<CreditShare>,
     /// The org's ledger sequence number of the booking.
     pub org_seq: i64,
+}
+
+impl BookedUsageRow {
+    /// The cross-field rules: every share is at least 0, no source repeats, the shares sum to
+    /// `charged_nano`, and `charged_nano` is at most `gross_nano`. Call it before writing a row
+    /// and after reading one.
+    pub fn validate(&self) -> Result<(), RowError> {
+        if self.credit_split.iter().any(|c| c.nano < 0) {
+            return Err(RowError::NegativeShare);
+        }
+        let mut seen = std::collections::HashSet::new();
+        if !self.credit_split.iter().all(|c| seen.insert(c.source)) {
+            return Err(RowError::DuplicateSource);
+        }
+        let sum = self
+            .credit_split
+            .iter()
+            .try_fold(0i64, |a, c| a.checked_add(c.nano));
+        if sum != Some(self.charged_nano) {
+            return Err(RowError::SplitMismatch);
+        }
+        if self.charged_nano > self.gross_nano {
+            return Err(RowError::ChargedAboveGross);
+        }
+        Ok(())
+    }
 }
 
 /// Payload of a signature record (`schema_version` 1): one stored response signature, for one
