@@ -4,7 +4,6 @@
 use cloud_platform_events::balance_change::*;
 use cloud_platform_events::ids::*;
 use cloud_platform_events::manifest::{self, Class, RecordKind};
-use cloud_platform_events::money::MAX_JSON_INT;
 use cloud_platform_events::registry::*;
 use cloud_platform_events::v3::*;
 use cloud_platform_events::SignatureKind;
@@ -47,9 +46,9 @@ fn header(t: EventType) -> Header {
 fn usage() -> UsageRecord {
     let req = u(REQ);
     let at = ts("2026-12-05T10:11:12.123456Z");
-    UsageRecord::new(
-        header(EventType::Usage),
-        UsagePayload {
+    UsageRecord {
+        header: header(EventType::Usage),
+        payload: UsagePayload {
             request_id: req.into(),
             attempt: 2,
             dp: "dp1".into(),
@@ -96,7 +95,7 @@ fn usage() -> UsageRecord {
             duration_ms: Some(2_400),
             itl_ms: None,
         },
-    )
+    }
 }
 
 fn telemetry() -> TelemetryRecord {
@@ -184,6 +183,18 @@ fn signature() -> SignatureRecord {
 
 fn value<T: serde::Serialize>(t: &T) -> Value {
     serde_json::to_value(t).unwrap()
+}
+
+#[test]
+fn usage_record_has_only_header_and_payload_at_top_level() {
+    // Golden 3.3 shape: no top-level `occurred_at` or `org_id`.
+    let v = value(&usage());
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["header", "payload"]);
+    let golden: Value =
+        serde_json::from_str(&std::fs::read_to_string("tests/fixtures/usage_v3.json").unwrap())
+            .unwrap();
+    assert_eq!(v, golden);
 }
 
 #[test]
@@ -697,372 +708,5 @@ fn signature_kind_is_a_closed_enum() {
             manifest::decode(&serde_json::to_vec(&v).unwrap()).is_err(),
             "{kind}"
         );
-    }
-}
-
-const EVENT: &str = "0197a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a70";
-
-fn bi_request() -> BiRequest {
-    BiRequest {
-        event_type: EventType::BiRequest,
-        schema_version: EventType::BiRequest.schema_version(),
-        event_id: u(EVENT).into(),
-        occurred_at: ts("2026-12-05T10:11:12.123456Z"),
-        org_id: u(ORG).into(),
-        env: Env::Staging,
-        producer: FlatProducer {
-            service: Service::Gateway,
-            build: "0123456789abcdef0123456789abcdef01234567".into(),
-        },
-        request_id: u(REQ).into(),
-        attempt: Some(1),
-        dp: "dp1".into(),
-        api_key_id: Some(u(KEY).into()),
-        workspace_id: None,
-        product: Some(Product::Chat),
-        model_id: Some("deepseek-ai/DeepSeek-V3.1".into()),
-        admit_status: AdmitStatus::NotReached,
-        http_status: 200,
-        error_type: ErrorType::Auth,
-        tier: None,
-        ttft_ms: Some(180),
-        duration_ms: Some(2_400),
-        queue_ms: None,
-        meters: Some(vec![MeterLine {
-            meter: Meter::InputTokens,
-            qty: 1200,
-            unit: MeterUnit::Token,
-        }]),
-        cache: CacheState::Miss,
-    }
-}
-
-fn booked_row() -> BookedUsageRow {
-    BookedUsageRow {
-        occurred_at: ts("2026-12-05T10:11:12.123456Z"),
-        org_id: u(ORG).into(),
-        request_id: u(REQ).into(),
-        attempt: 2,
-        booked_at: ts("2026-12-05T10:11:13.000001Z"),
-        workspace_id: None,
-        api_key_id: Some(u(KEY).into()),
-        product: Product::Chat,
-        model_id: "deepseek-ai/DeepSeek-V3.1".into(),
-        provider_id: Some("prov-1".into()),
-        outcome: Outcome::Completed,
-        billing_basis: BillingBasis::Actual,
-        status: UsageStatus::Ok,
-        meters: vec![MeterLine {
-            meter: Meter::OutputTokens,
-            qty: 350,
-            unit: MeterUnit::Token,
-        }],
-        catalog_version: 7,
-        gross_nano: 1_234_567,
-        charged_nano: 1_000_000,
-        credit_split: vec![
-            CreditShare {
-                source: 1,
-                nano: 400_000,
-            },
-            CreditShare {
-                source: 2,
-                nano: 600_000,
-            },
-        ],
-        org_seq: 42,
-    }
-}
-
-#[test]
-fn usage_record_repeats_the_header_keys_at_the_top_level() {
-    let record = usage();
-    assert!(record.keys_match());
-    let bytes = serde_json::to_vec(&record).unwrap();
-    assert!(bytes.starts_with(br#"{"occurred_at":"2026-12-05T10:11:12.123456Z","org_id":""#));
-    assert_eq!(
-        manifest::decode(&bytes),
-        Ok(manifest::Record::Usage(Box::new(record)))
-    );
-
-    let with = |f: &dyn Fn(&mut Value)| {
-        let mut v: Value = serde_json::from_slice(&bytes).unwrap();
-        f(&mut v);
-        manifest::decode(&serde_json::to_vec(&v).unwrap()).unwrap_err()
-    };
-    // A top-level value that differs from the header's is refused with its own error.
-    assert_eq!(
-        with(&|v| v["org_id"] = json!(Uuid::nil().to_string())),
-        manifest::DecodeError::KeyMismatch
-    );
-    assert_eq!(
-        with(&|v| v["occurred_at"] = json!("2026-12-05T10:11:12.123457Z")),
-        manifest::DecodeError::KeyMismatch
-    );
-    let mut skewed = usage();
-    skewed.org_id = Some(Uuid::nil().into());
-    assert!(!skewed.keys_match());
-    assert!(manifest::conforms(RecordKind::Usage, &value(&skewed)).is_err());
-
-    // A record written before 3.4.0 (no top-level keys) is accepted; a null key is not.
-    let old = std::fs::read_to_string("tests/fixtures/usage_v3_without_keys.json").unwrap();
-    let mut expect = usage();
-    expect.occurred_at = None;
-    expect.org_id = None;
-    assert_eq!(
-        manifest::decode(old.trim_end().as_bytes()),
-        Ok(manifest::Record::Usage(Box::new(expect.clone())))
-    );
-    assert_eq!(serde_json::to_string(&expect).unwrap(), old.trim_end());
-    for key in ["org_id", "occurred_at"] {
-        assert!(matches!(
-            with(&|v| v[key] = Value::Null),
-            manifest::DecodeError::Manifest(_)
-        ));
-    }
-    // The schema lists neither key as required.
-    let schema = manifest::schema();
-    let required = &schema["$defs"]["usage_record"]["required"];
-    assert_eq!(required, &json!(["header", "payload"]));
-    // A mistyped key and an unknown extra key are refused.
-    assert!(matches!(
-        with(&|v| v["occurred_at"] = json!("2026-12-05")),
-        manifest::DecodeError::Manifest(_)
-    ));
-    assert!(matches!(
-        with(&|v| v["extra"] = json!(1)),
-        manifest::DecodeError::Manifest(_)
-    ));
-    // Other kinds keep header and payload only.
-    let mut t = value(&telemetry());
-    t["org_id"] = json!(ORG);
-    assert!(manifest::conforms(RecordKind::Telemetry, &t).is_err());
-}
-
-#[test]
-fn bi_request_has_the_frozen_flat_wire_shape() {
-    let expected = std::fs::read_to_string("tests/fixtures/bi_request_v1.json").unwrap();
-    let record = bi_request();
-    assert_eq!(serde_json::to_string(&record).unwrap(), expected.trim_end());
-    assert_eq!(
-        manifest::decode(expected.trim_end().as_bytes()),
-        Ok(manifest::Record::BiRequest(Box::new(record.clone())))
-    );
-    assert_eq!(EventType::BiRequest.as_str(), "bi_request");
-
-    // The fields are the head plus the telemetry payload's, and the wire order is that order.
-    let v = value(&record);
-    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-    let all: Vec<&str> = manifest::BI_HEAD
-        .iter()
-        .chain(manifest::TELEMETRY)
-        .map(|f| f.name)
-        .collect();
-    let mut sorted = all.clone();
-    keys.sort_unstable();
-    sorted.sort_unstable();
-    assert_eq!(keys, sorted);
-    let text = serde_json::to_string(&record).unwrap();
-    let at = |k: &str| text.find(&format!("\"{k}\":")).unwrap();
-    assert!(all.windows(2).all(|w| at(w[0]) < at(w[1])));
-    assert_eq!(
-        RecordKind::BiRequest.payload().len(),
-        manifest::TELEMETRY.len()
-    );
-
-    // Only the nil org is allowed to be unauthenticated; any other uuid still decodes.
-    let mut w = v.clone();
-    w["org_id"] = json!(Uuid::nil().to_string());
-    manifest::conforms(RecordKind::BiRequest, &w).unwrap();
-}
-
-#[test]
-fn bi_request_refuses_nesting_unknown_fields_and_free_text() {
-    let bytes = serde_json::to_vec(&bi_request()).unwrap();
-    let with = |f: &dyn Fn(&mut Value)| {
-        let mut v: Value = serde_json::from_slice(&bytes).unwrap();
-        f(&mut v);
-        manifest::decode(&serde_json::to_vec(&v).unwrap()).unwrap_err()
-    };
-    // header/payload keys are unknown fields of a flat record.
-    assert!(matches!(
-        with(&|v| {
-            v["header"] = json!({});
-            v["payload"] = json!({});
-        }),
-        manifest::DecodeError::Manifest(_)
-    ));
-    assert!(matches!(
-        with(&|v| v["payload"] = json!({})),
-        manifest::DecodeError::Manifest(_)
-    ));
-    // An unknown field is refused, by the manifest and by the typed record.
-    assert!(matches!(
-        with(&|v| v["note"] = json!("x")),
-        manifest::DecodeError::Manifest(_)
-    ));
-    let mut v: Value = serde_json::from_slice(&bytes).unwrap();
-    v["header"] = json!({});
-    assert!(serde_json::from_value::<BiRequest>(v).is_err());
-    // A fully nested record of this type is not accepted either.
-    let mut nested = value(&telemetry());
-    nested["header"]["type"] = json!("bi_request");
-    assert!(manifest::decode(&serde_json::to_vec(&nested).unwrap()).is_err());
-    // Wrong type or version, a missing field, and text in a string field.
-    assert!(matches!(
-        with(&|v| v["event_type"] = json!("telemetry")),
-        manifest::DecodeError::Type | manifest::DecodeError::Manifest(_)
-    ));
-    assert!(matches!(
-        with(&|v| v["schema_version"] = json!(2)),
-        manifest::DecodeError::Manifest(_)
-    ));
-    assert!(matches!(
-        with(&|v| {
-            v.as_object_mut().unwrap().remove("occurred_at");
-        }),
-        manifest::DecodeError::Manifest(_)
-    ));
-    for field in ["model_id", "dp"] {
-        assert!(matches!(
-            with(&|v| v[field] = json!("two words")),
-            manifest::DecodeError::Manifest(_)
-        ));
-    }
-}
-
-#[test]
-fn booked_usage_row_has_the_frozen_shape() {
-    let expected = std::fs::read_to_string("tests/fixtures/booked_usage_row.json").unwrap();
-    let row = booked_row();
-    assert_eq!(serde_json::to_string(&row).unwrap(), expected.trim_end());
-    let back: BookedUsageRow = serde_json::from_str(&expected).unwrap();
-    assert_eq!(back, row);
-
-    // Every serialized field is in the manifest, and the other way round.
-    let v = value(&row);
-    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut fields: Vec<&str> = manifest::BOOKED_USAGE_ROW.iter().map(|f| f.name).collect();
-    keys.sort_unstable();
-    fields.sort_unstable();
-    assert_eq!(keys, fields);
-
-    // An unknown field is refused by the typed row.
-    let mut w = v.clone();
-    w["note"] = json!("x");
-    assert!(serde_json::from_value::<BookedUsageRow>(w).is_err());
-    // It is not a wire event: no event type decodes it.
-    assert!(manifest::decode(expected.trim_end().as_bytes()).is_err());
-}
-
-#[test]
-fn committed_lake_schema_matches_the_manifest() {
-    let path = "schema/lake-rows.schema.json";
-    let generated = manifest::lake_schema_json();
-    if std::env::var_os("UPDATE_SCHEMA").is_some() {
-        std::fs::write(path, &generated).unwrap();
-    }
-    let committed = std::fs::read_to_string(path).unwrap();
-    assert!(
-        committed == generated,
-        "schema/lake-rows.schema.json is stale: run `UPDATE_SCHEMA=1 cargo test` and commit it"
-    );
-    // The lake row is not a wire record: the wire schema does not mention it.
-    assert!(!manifest::schema_json().contains("booked_usage_row"));
-    let mut offenders = Vec::new();
-    walk(&manifest::lake_schema(), &mut offenders);
-    assert!(offenders.is_empty(), "{offenders:#?}");
-}
-
-#[test]
-fn booked_usage_row_validate_enforces_the_split() {
-    booked_row().validate().unwrap();
-    let bad = |f: &dyn Fn(&mut BookedUsageRow)| {
-        let mut r = booked_row();
-        f(&mut r);
-        r.validate().unwrap_err()
-    };
-    assert_eq!(
-        bad(&|r| r.credit_split[0].nano = 1),
-        RowError::SplitMismatch
-    );
-    assert_eq!(
-        bad(&|r| r.credit_split[1].source = 1),
-        RowError::DuplicateSource
-    );
-    assert_eq!(
-        bad(&|r| {
-            r.credit_split[0].nano = -1;
-            r.credit_split[1].nano = 1_000_001;
-        }),
-        RowError::NegativeShare
-    );
-    assert_eq!(
-        bad(&|r| r.gross_nano = 999_999),
-        RowError::ChargedAboveGross
-    );
-    // A row with no split is valid only when nothing was charged.
-    let mut free = booked_row();
-    free.credit_split.clear();
-    assert_eq!(free.validate(), Err(RowError::SplitMismatch));
-    free.charged_nano = 0;
-    free.validate().unwrap();
-}
-
-#[test]
-fn booked_usage_row_validate_enforces_every_schema_bound() {
-    let bad = |f: &dyn Fn(&mut BookedUsageRow)| {
-        let mut r = booked_row();
-        f(&mut r);
-        r.validate()
-    };
-    let out = Err(RowError::OutOfBounds);
-    assert_eq!(bad(&|r| r.attempt = MAX_ATTEMPT + 1), out);
-    assert_eq!(bad(&|r| r.credit_split[0].source = -1), out);
-    assert_eq!(bad(&|r| r.meters = vec![r.meters[0]; MAX_METERS + 1]), out);
-    assert_eq!(
-        bad(&|r| {
-            r.credit_split = (0..=MAX_CREDIT_SHARES as i16)
-                .map(|source| CreditShare { source, nano: 0 })
-                .collect();
-            r.charged_nano = 0;
-        }),
-        out
-    );
-    let over = MAX_JSON_INT + 1;
-    assert_eq!(bad(&|r| r.gross_nano = over), out);
-    assert_eq!(bad(&|r| r.org_seq = over), out);
-    assert_eq!(bad(&|r| r.catalog_version = over), out);
-    assert_eq!(bad(&|r| r.meters[0].qty = over as u64), out);
-    assert_eq!(bad(&|r| r.model_id = "two words".into()), out);
-    assert_eq!(bad(&|r| r.model_id = "a".repeat(129)), out);
-    assert_eq!(bad(&|r| r.provider_id = Some(String::new())), out);
-    // The largest legal values pass, and a passing row matches the schema.
-    let mut max = booked_row();
-    max.attempt = MAX_ATTEMPT;
-    max.gross_nano = MAX_JSON_INT;
-    max.charged_nano = MAX_JSON_INT;
-    max.credit_split = vec![CreditShare {
-        source: i16::MAX,
-        nano: MAX_JSON_INT,
-    }];
-    max.org_seq = MAX_JSON_INT;
-    max.validate().unwrap();
-    manifest::conforms_lake_row(&value(&booked_row())).unwrap();
-}
-
-#[test]
-fn usage_keys_refuse_null_in_direct_deserialization() {
-    let full = serde_json::to_string(&usage()).unwrap();
-    let old = std::fs::read_to_string("tests/fixtures/usage_v3_without_keys.json").unwrap();
-    let present: UsageRecord = serde_json::from_str(&full).unwrap();
-    assert_eq!(present.org_id, Some(u(ORG).into()));
-    assert_eq!(present.occurred_at, Some(ts("2026-12-05T10:11:12.123456Z")));
-    let absent: UsageRecord = serde_json::from_str(&old).unwrap();
-    assert_eq!((absent.occurred_at, absent.org_id), (None, None));
-    for key in ["org_id", "occurred_at"] {
-        let mut v: Value = serde_json::from_str(&full).unwrap();
-        v[key] = Value::Null;
-        assert!(serde_json::from_value::<UsageRecord>(v).is_err(), "{key}");
     }
 }

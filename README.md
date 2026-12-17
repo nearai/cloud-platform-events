@@ -17,7 +17,7 @@ Shared Rust types for usage reports and versioned message envelopes.
   infinity), meter-line gross, discount and `cost_micro`, in exact integer arithmetic.
 - `registry`: closed enums, the numeric code tables (`src_kind`, rejection reasons), `ScopeKind`
   and the `window_id` ranges with `window_kinds`.
-- `v3`: the usage, telemetry and signature records (`header` + `payload`; a usage record may also repeat `occurred_at` and `org_id` at the top level), the flat `BiRequest`, the `BookedUsageRow` lake row, the `admission`
+- `v3`: the usage, telemetry and signature records (`header` + `payload`), the `admission`
   object, and the shared functions `scopes_for`, `topic_for`, `cell_for`, `usage_partition_key`
   and `signature_partition_key`. The header carries an optional `residency`.
 - `admit`: the wire types of `POST /v1/admission/admit` (request, 200 body with `route`
@@ -27,7 +27,7 @@ Shared Rust types for usage reports and versioned message envelopes.
   that are signed (money fields are decimal strings).
 - `manifest`: the field allow-list (every field has a class; there is no free-text class) and
   the JSON Schema generated from it, committed as `schema/events-v3.schema.json`. A test
-  regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it. The lake rows have their own schema, `schema/lake-rows.schema.json`, checked the same way.
+  regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it.
 
 Rollout rule: upgrade consumers (verifiers) before producers. A reader refuses any field it
 does not know, so a record with a newer field fails to decode on an older consumer. Decoding
@@ -56,12 +56,9 @@ producers emit v3 records. Golden vectors and wire fixtures are in
 
 - 2026-12-09, 3.3.1: additive to 3.3.0; `admit::Dispatch` gained `fallback_enabled` (default false). A reader of 3.3.0 ignores it; JSON without it reads as false.
 
-- 2026-12-16, 3.4.0: not additive for readers: a 3.3.1 reader refuses a usage record with the new top-level keys and refuses `bi_request`. Every consumer of usage and telemetry records must run 3.4 before any producer emits 3.4 records. Also adds the `receipt` module for structural checks of stored inference receipts.
-  - `UsageRecord` gained optional top-level `occurred_at` and `org_id` beside `header` and `payload` (optional now, required in a future major; absent is accepted, null is refused). A 3.4 reader accepts a record with or without them; when present, each must equal the header's value or the record is refused (`DecodeError::KeyMismatch`). `UsageRecord::new` sets both from the header, so a 3.4 producer always emits them. A later major may make them required once every producer is upgraded.
-  - New flat event type `bi_request` (`schema_version` 1): top-level `event_type`, `schema_version`, `event_id`, `occurred_at`, `org_id`, `env`, `producer{service, build}`, then the telemetry request fields. It has no `header` or `payload`, and the strict reader refuses either as an unknown field. Telemetry v1 is unchanged.
-  - New lake row `v3::BookedUsageRow` (not a wire event). `charged_nano` and `credit_split` are final at posting, each `source` is the ledger's numeric credit-source code, and `validate()` enforces the schema bounds and the split rules. Its schema is in `schema/lake-rows.schema.json`.
+- 2026-12-16, 3.4.1: usage records are the 3.3 wire shape again (no top-level `occurred_at` or `org_id`); `bi_request` and `BookedUsageRow` are removed; the `receipt` module is kept. A 3.3 reader accepts 3.4.1 records. 3.4.0: do not use for usage producers.
 
-The current crate version is 3.4.0.
+The current crate version is 3.4.1.
 
 The reader checks shape and identifiers, not numeric ranges; the consumer owns range checks.
 

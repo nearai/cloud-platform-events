@@ -36,8 +36,6 @@ wire_enum! {
         Telemetry = "telemetry",
         Signature = "signature",
         BalanceChange = "balance_change",
-        /// A flat per-request record: no `header`/`payload` nesting.
-        BiRequest = "bi_request",
     }
 }
 
@@ -46,7 +44,7 @@ impl EventType {
     pub fn schema_version(self) -> u16 {
         match self {
             Self::Usage => 3,
-            Self::Telemetry | Self::Signature | Self::BalanceChange | Self::BiRequest => 1,
+            Self::Telemetry | Self::Signature | Self::BalanceChange => 1,
         }
     }
 }
