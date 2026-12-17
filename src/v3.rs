@@ -31,6 +31,8 @@ pub const MAX_SCOPES: usize = 32;
 pub const MAX_BILLED_ATTEMPTS: usize = 64;
 /// Most meter lines in one event.
 pub const MAX_METERS: usize = 16;
+/// Most funding sources in one booked row.
+pub const MAX_CREDIT_SHARES: usize = 8;
 
 /// A UUID on the wire: lowercase, hyphenated. Any other spelling is refused on read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -279,11 +281,32 @@ impl UsagePayload {
     }
 }
 
-/// A usage event.
+/// A usage event. `occurred_at` and `org_id` repeat the header values at the top level so a
+/// lake table can partition and sort on flat columns; a strict reader refuses a record whose
+/// top-level values differ from the header's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
+    pub occurred_at: Ts,
+    pub org_id: Id,
     pub header: Header,
     pub payload: UsagePayload,
+}
+
+impl UsageRecord {
+    /// A record whose top-level `occurred_at` and `org_id` are taken from the header.
+    pub fn new(header: Header, payload: UsagePayload) -> Self {
+        Self {
+            occurred_at: header.occurred_at,
+            org_id: header.org_id,
+            header,
+            payload,
+        }
+    }
+
+    /// Whether the top-level `occurred_at` and `org_id` equal the header's.
+    pub fn keys_match(&self) -> bool {
+        self.occurred_at == self.header.occurred_at && self.org_id == self.header.org_id
+    }
 }
 
 /// Payload of a telemetry event: one request, including refused ones. No caller-supplied
@@ -323,6 +346,99 @@ pub struct TelemetryPayload {
 pub struct TelemetryRecord {
     pub header: Header,
     pub payload: TelemetryPayload,
+}
+
+/// Producer of a flat record: the service and its build.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlatProducer {
+    pub service: Service,
+    /// 40-hex build id.
+    pub build: String,
+}
+
+/// A `bi_request` record (`schema_version` 1): one request as flat top-level fields, with no
+/// `header` or `payload`. The request fields are those of [`TelemetryPayload`], with the same
+/// types and bounds. `org_id` is the nil UUID only for an unauthenticated request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BiRequest {
+    pub event_type: EventType,
+    pub schema_version: u16,
+    pub event_id: Id,
+    pub occurred_at: Ts,
+    pub org_id: Id,
+    pub env: Env,
+    pub producer: FlatProducer,
+    pub request_id: Id,
+    #[serde(default)]
+    pub attempt: Option<u16>,
+    pub dp: String,
+    #[serde(default)]
+    pub api_key_id: Option<Id>,
+    #[serde(default)]
+    pub workspace_id: Option<Id>,
+    #[serde(default)]
+    pub product: Option<Product>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    pub admit_status: AdmitStatus,
+    pub http_status: u16,
+    pub error_type: ErrorType,
+    #[serde(default)]
+    pub tier: Option<Tier>,
+    #[serde(default)]
+    pub ttft_ms: Option<u32>,
+    #[serde(default)]
+    pub duration_ms: Option<u32>,
+    #[serde(default)]
+    pub queue_ms: Option<u32>,
+    #[serde(default)]
+    pub meters: Option<Vec<MeterLine>>,
+    pub cache: CacheState,
+}
+
+/// How much of a booked request one funding source paid, in nano-USD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreditShare {
+    /// The ledger's credit type code, `0..=i16::MAX`.
+    pub source: i16,
+    pub nano: i64,
+}
+
+/// One booked attempt as the ledger wrote it to the lake. It is a lake row, not a wire event:
+/// it has no [`EventType`], and its schema is `schema/lake-rows.schema.json`. `occurred_at` and
+/// `org_id` are the partition and sort columns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BookedUsageRow {
+    pub occurred_at: Ts,
+    pub org_id: Id,
+    pub request_id: Id,
+    /// At most [`MAX_ATTEMPT`].
+    pub attempt: u16,
+    /// The ledger transaction time.
+    pub booked_at: Ts,
+    #[serde(default)]
+    pub workspace_id: Option<Id>,
+    #[serde(default)]
+    pub api_key_id: Option<Id>,
+    pub product: Product,
+    pub model_id: String,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    pub outcome: Outcome,
+    pub billing_basis: BillingBasis,
+    pub status: UsageStatus,
+    pub meters: Vec<MeterLine>,
+    pub catalog_version: i64,
+    pub gross_nano: i64,
+    /// After discounts.
+    pub charged_nano: i64,
+    pub credit_split: Vec<CreditShare>,
+    /// The org's ledger sequence number of the booking.
+    pub org_seq: i64,
 }
 
 /// Payload of a signature record (`schema_version` 1): one stored response signature, for one
