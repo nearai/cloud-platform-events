@@ -439,7 +439,7 @@ pub fn signature_partition_key(org_id: &Uuid, request_id: &Uuid) -> String {
 }
 
 /// `partition_key` of a usage event: `org_id`, or `org_id:<n>` when leases are on and the
-/// holder is a shard holder `<dp>:<n>`. Telemetry uses `request_id`, balance_change `org_id`.
+/// holder is a shard holder `<dp>:<n>`. Telemetry uses `request_id`.
 pub fn usage_partition_key(org_id: &Uuid, holder: Option<&str>, leases_enabled: bool) -> String {
     match holder.and_then(holder_shard) {
         Some(Some(n)) if leases_enabled => format!("{org_id}:{n}"),

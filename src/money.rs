@@ -5,7 +5,7 @@
 //! units of a meter.
 
 /// Largest integer a JSON number may carry on the wire (2^53 - 1). Every money value in an
-/// event satisfies `|v| <= MAX_JSON_INT`, except the decimal-string fields of `balance_change`.
+/// event satisfies `|v| <= MAX_JSON_INT`.
 pub const MAX_JSON_INT: i64 = (1 << 53) - 1;
 
 /// Largest `discount_bp`: 10,000 basis points is 100 %.

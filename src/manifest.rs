@@ -9,7 +9,6 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::balance_change::BalanceChangeRecord;
 use crate::ids::MAX_ATTEMPT;
 use crate::money::MAX_JSON_INT;
 use crate::registry::{
@@ -147,8 +146,6 @@ pub enum Ty {
     /// Exactly `n` lowercase hex digits.
     Hex(usize),
     Enum(&'static [&'static str]),
-    /// An `i64` as a canonical decimal string.
-    Decimal,
     Array {
         min: usize,
         max: usize,
@@ -422,45 +419,6 @@ pub const SIGNATURE: &[Field] = &[
     f("created_at", Ty::Ts, Class::Ts),
 ];
 
-const BC_SIG: &[Field] = &[
-    f("kid", string(32, CharSet::Ident), Class::Id),
-    f("alg", Ty::Enum(SigAlg::NAMES), Class::Enum),
-    f(
-        "sig",
-        Ty::Str {
-            max: 128,
-            set: CharSet::Base64,
-        },
-        Class::Digest,
-    ),
-];
-
-/// Balance-change payload fields (`schema_version` 1). Money is a decimal string.
-pub const BALANCE_CHANGE: &[Field] = &[
-    f("dp", DP, Class::Id),
-    f("scope_kind", int(0, i16::MAX as i64), Class::Enum),
-    f("scope_id", Ty::Uuid, Class::Id),
-    f(
-        "window_id",
-        int(i32::MIN as i64, i32::MAX as i64),
-        Class::Id,
-    ),
-    f("ver", SAFE, Class::Ver),
-    f("risk_class", int(0, 1), Class::Enum),
-    f("verdict", int(0, 1), Class::Enum),
-    n("stop_reason", int(1, 4), Class::Enum),
-    f("tier", int(0, 2), Class::Enum),
-    f("epoch", SAFE, Class::Ver),
-    f("remaining_nano", Ty::Decimal, Class::Money),
-    f("applied_micro", Ty::Decimal, Class::Money),
-    f("parked_micro", Ty::Decimal, Class::Money),
-    f("x_nano", Ty::Decimal, Class::Money),
-    f("threshold_nano", Ty::Decimal, Class::Money),
-    f("cfg", Ty::Bool, Class::Enum),
-    f("deleted", Ty::Bool, Class::Enum),
-    obj("sig", BC_SIG),
-];
-
 /// The record kinds that have a payload manifest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -468,7 +426,6 @@ pub enum RecordKind {
     Usage,
     Telemetry,
     Signature,
-    BalanceChange,
 }
 
 impl RecordKind {
@@ -477,7 +434,6 @@ impl RecordKind {
         RecordKind::Usage,
         RecordKind::Telemetry,
         RecordKind::Signature,
-        RecordKind::BalanceChange,
     ];
 
     /// The header `type`.
@@ -486,7 +442,6 @@ impl RecordKind {
             Self::Usage => EventType::Usage,
             Self::Telemetry => EventType::Telemetry,
             Self::Signature => EventType::Signature,
-            Self::BalanceChange => EventType::BalanceChange,
         }
     }
 
@@ -496,14 +451,12 @@ impl RecordKind {
             Self::Usage => USAGE,
             Self::Telemetry => TELEMETRY,
             Self::Signature => SIGNATURE,
-            Self::BalanceChange => BALANCE_CHANGE,
         }
     }
 }
 
 const UUID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 const TS_PATTERN: &str = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$";
-const DECIMAL_PATTERN: &str = "^(0|-?[1-9][0-9]*)$";
 
 fn ty_schema(ty: &Ty) -> Value {
     match ty {
@@ -518,8 +471,6 @@ fn ty_schema(ty: &Ty) -> Value {
         Ty::Hex(len) => json!({"type": "string", "minLength": len, "maxLength": len,
             "pattern": format!("^[0-9a-f]{{{len}}}$")}),
         Ty::Enum(values) => json!({"type": "string", "enum": values}),
-        Ty::Decimal => json!({"type": "string", "minLength": 1, "maxLength": 20,
-            "pattern": DECIMAL_PATTERN}),
         Ty::Array { min, max, item } => json!({"type": "array", "minItems": min,
             "maxItems": max, "items": ty_schema(item)}),
         Ty::Object(fields) => object_schema(fields, &Map::new()),
@@ -640,10 +591,6 @@ fn check_ty(ty: &Ty, v: &Value, path: &str) -> Result<(), String> {
                 bad("value outside the registry")
             }
         }
-        (Ty::Decimal, Value::String(s)) => match s.parse::<i64>() {
-            Ok(i) if i.to_string() == *s => Ok(()),
-            _ => bad("not a canonical decimal i64"),
-        },
         (Ty::Array { min, max, item }, Value::Array(items)) => {
             if !(*min..=*max).contains(&items.len()) {
                 return bad("array length out of range");
@@ -777,7 +724,6 @@ pub enum Record {
     Usage(Box<UsageRecord>),
     Telemetry(Box<TelemetryRecord>),
     Signature(Box<SignatureRecord>),
-    BalanceChange(Box<BalanceChangeRecord>),
 }
 
 /// Why [`decode`] refused a record. Never carries record content.
@@ -796,7 +742,7 @@ pub enum DecodeError {
 
 /// The one strict decoder: size bound, JSON (a repeated object key is refused), the header `type` selecting the kind, then
 /// [`conforms`] (so the wrong `type` or `schema_version` for the kind, an out-of-charset
-/// string, a missing required field such as a balance-change `sig`, or an unknown field is
+/// string, a missing required field, or an unknown field is
 /// refused), and only then the typed record.
 pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
     if bytes.len() > MAX_RECORD_BYTES {
@@ -807,7 +753,6 @@ pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
         Some("usage") => RecordKind::Usage,
         Some("telemetry") => RecordKind::Telemetry,
         Some("signature") => RecordKind::Signature,
-        Some("balance_change") => RecordKind::BalanceChange,
         _ => return Err(DecodeError::Type),
     };
     conforms(kind, &value).map_err(DecodeError::Manifest)?;
@@ -820,9 +765,6 @@ pub fn decode(bytes: &[u8]) -> Result<Record, DecodeError> {
         }
         RecordKind::Signature => {
             Record::Signature(Box::new(serde_json::from_value(value).map_err(typed)?))
-        }
-        RecordKind::BalanceChange => {
-            Record::BalanceChange(Box::new(serde_json::from_value(value).map_err(typed)?))
         }
     })
 }

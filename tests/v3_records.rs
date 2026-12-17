@@ -1,7 +1,6 @@
-//! v3 records: wire shape, derived checks, routing functions, balance-change signing bytes,
-//! and the manifest and committed JSON Schema.
+//! v3 records: wire shape, derived checks, routing functions, the manifest
+//! and the committed JSON Schema.
 
-use cloud_platform_events::balance_change::*;
 use cloud_platform_events::ids::*;
 use cloud_platform_events::manifest::{self, Class, RecordKind};
 use cloud_platform_events::registry::*;
@@ -123,39 +122,6 @@ fn telemetry() -> TelemetryRecord {
             cache: CacheState::None,
         },
     }
-}
-
-fn balance_change() -> BalanceChangeRecord {
-    let scope = u("ef83c643-d28a-5e30-acf2-5f801aeb8c56");
-    let payload = BalanceChangePayload {
-        dp: "dp1".into(),
-        scope_kind: ScopeKind::MODEL,
-        scope_id: scope.into(),
-        window_id: 202612,
-        ver: 42,
-        risk_class: 1,
-        verdict: 0,
-        stop_reason: None,
-        tier: 1,
-        epoch: 3,
-        // Beyond 2^53: exact only as a string.
-        remaining_nano: DecimalI64(9_007_199_254_740_993),
-        applied_micro: DecimalI64(125),
-        parked_micro: DecimalI64(0),
-        x_nano: DecimalI64(5_000_000_000),
-        threshold_nano: DecimalI64(-1),
-        cfg: true,
-        deleted: false,
-        sig: Some(BalanceChangeSig {
-            kid: "k1".into(),
-            alg: SigAlg::Ed25519,
-            sig: "c2ln".into(),
-        }),
-    };
-    let mut h = header(EventType::BalanceChange);
-    h.env = Env::Prod;
-    h.producer.service = Service::CpService;
-    BalanceChangeRecord { header: h, payload }
 }
 
 fn signature() -> SignatureRecord {
@@ -292,61 +258,11 @@ fn routing_follows_tier_holder_and_the_leases_flag() {
 }
 
 #[test]
-fn balance_change_signs_sorted_bytes_that_survive_added_fields() {
-    let record = balance_change();
-    let canonical = String::from_utf8(record.canonical_bytes()).unwrap();
-    let expected = std::fs::read_to_string("tests/fixtures/balance_change_canonical.json").unwrap();
-    assert_eq!(canonical, expected.trim_end());
-    assert!(!canonical.contains("\"sig\""));
-    assert!(canonical.contains("\"remaining_nano\":\"9007199254740993\""));
-    // Absent optionals are omitted, not null: a field added later cannot change old bytes.
-    assert!(!canonical.contains("null"));
-
-    // The bytes derive from the JSON as received (a field this version does not know still
-    // counts; decode refuses such a record, so consumers upgrade before producers), and a null spelling of an absent field signs the same.
-    let mut future = value(&record);
-    future["payload"]["epoch_note"] = json!(7);
-    assert_ne!(
-        canonical_bytes_of(&future).unwrap(),
-        record.canonical_bytes()
-    );
-    future["payload"]["epoch_note"] = Value::Null;
-    assert_eq!(
-        canonical_bytes_of(&future).unwrap(),
-        record.canonical_bytes()
-    );
-    assert!(canonical_bytes_of(&json!([1])).is_none());
-
-    // Changing the signature does not change the signed bytes; changing a field does.
-    let mut other = record.clone();
-    other.payload.sig.as_mut().unwrap().sig = "b3RoZXI=".into();
-    assert_eq!(other.canonical_bytes(), record.canonical_bytes());
-    other.payload.ver += 1;
-    assert_ne!(other.canonical_bytes(), record.canonical_bytes());
-
-    // The signed record round trips with its sig.
-    let back: BalanceChangeRecord = serde_json::from_value(value(&record)).unwrap();
-    assert_eq!(back, record);
-
-    // Money strings must be canonical decimals.
-    for bad in ["+5", "007", "-0", "1e3", "5 ", "9223372036854775808"] {
-        let mut v = value(&record);
-        v["payload"]["x_nano"] = json!(bad);
-        assert!(
-            serde_json::from_value::<BalanceChangeRecord>(v).is_err(),
-            "{bad}"
-        );
-    }
-}
-
-#[test]
 fn records_conform_to_the_manifest_and_nothing_else_does() {
     let usage_v = value(&usage());
     let tel_v = value(&telemetry());
-    let bc_v = value(&balance_change());
     manifest::conforms(RecordKind::Usage, &usage_v).unwrap();
     manifest::conforms(RecordKind::Telemetry, &tel_v).unwrap();
-    manifest::conforms(RecordKind::BalanceChange, &bc_v).unwrap();
     assert!(manifest::conforms(RecordKind::Telemetry, &usage_v).is_err());
 
     let mutate = |f: &dyn Fn(&mut Value)| {
@@ -435,16 +351,15 @@ fn a_record_without_a_requested_tier_decodes_to_none() {
 #[test]
 fn decode_is_strict() {
     let usage_bytes = serde_json::to_vec(&usage()).unwrap();
-    let bc = balance_change();
-    let bc_bytes = serde_json::to_vec(&bc).unwrap();
     assert!(matches!(
         manifest::decode(&usage_bytes),
         Ok(manifest::Record::Usage(_))
     ));
-    assert_eq!(
-        manifest::decode(&bc_bytes),
-        Ok(manifest::Record::BalanceChange(Box::new(bc.clone())))
-    );
+    let sig_bytes = serde_json::to_vec(&signature()).unwrap();
+    assert!(matches!(
+        manifest::decode(&sig_bytes),
+        Ok(manifest::Record::Signature(_))
+    ));
 
     let with = |bytes: &[u8], f: &dyn Fn(&mut Value)| {
         let mut v: Value = serde_json::from_slice(bytes).unwrap();
@@ -465,13 +380,6 @@ fn decode_is_strict() {
         with(&usage_bytes, &|v| v["header"]["type"] = json!("other")),
         manifest::DecodeError::Type
     );
-    // A balance change must be signed.
-    assert!(matches!(
-        with(&bc_bytes, &|v| {
-            v["payload"].as_object_mut().unwrap().remove("sig");
-        }),
-        manifest::DecodeError::Manifest(_)
-    ));
     assert_eq!(manifest::decode(b"{"), Err(manifest::DecodeError::Json));
     assert_eq!(
         manifest::decode(&vec![b' '; MAX_RECORD_BYTES + 1]),
@@ -481,10 +389,10 @@ fn decode_is_strict() {
 
 #[test]
 fn a_repeated_object_key_is_refused_at_any_depth() {
-    let bc = serde_json::to_string(&balance_change()).unwrap();
+    let bc = serde_json::to_string(&signature()).unwrap();
     assert!(manifest::decode(bc.as_bytes()).is_ok());
-    // A second "ver" before the real one, at the payload level and at the top level.
-    let dup_payload = bc.replacen("\"payload\":{", "\"payload\":{\"ver\":999,", 1);
+    // A second "attempt" before the real one, at the payload level and at the top level.
+    let dup_payload = bc.replacen("\"payload\":{", "\"payload\":{\"attempt\":999,", 1);
     assert_eq!(
         manifest::decode(dup_payload.as_bytes()),
         Err(manifest::DecodeError::Json)
@@ -503,30 +411,22 @@ fn a_repeated_object_key_is_refused_at_any_depth() {
 
 #[test]
 fn schema_and_rust_agree_on_strings() {
-    // JSON Schema cannot say "-0" is not a canonical decimal or that padding sits only at the
-    // end of a base64 body; the patterns must, and so must the Rust check.
-    let mut bc = value(&balance_change());
-    for bad in ["-0", "-", ""] {
-        bc["payload"]["x_nano"] = json!(bad);
-        assert!(
-            manifest::conforms(RecordKind::BalanceChange, &bc).is_err(),
-            "{bad}"
-        );
-    }
-    bc["payload"]["x_nano"] = json!("0");
+    // JSON Schema cannot say padding sits only at the end of a base64 body; the pattern must,
+    // and so must the Rust check.
+    let mut u = value(&usage());
+    u["payload"]["receipt"] = json!({
+        "kid": "k1", "alg": "ed25519", "sig": "c2ln", "org_id": ORG, "key_id": KEY,
+        "host_id": "h1", "key_epoch": 1,
+        "issued_at": "2026-12-05T10:11:12.123456Z", "exp": "2026-12-05T10:16:12.123456Z",
+    });
     for bad in ["=", "==", "a=b=", "abc", "ab=c", "abcde===", ""] {
-        bc["payload"]["sig"]["sig"] = json!(bad);
-        assert!(
-            manifest::conforms(RecordKind::BalanceChange, &bc).is_err(),
-            "{bad}"
-        );
+        u["payload"]["receipt"]["sig"] = json!(bad);
+        assert!(manifest::conforms(RecordKind::Usage, &u).is_err(), "{bad}");
     }
     for ok in ["c2ln", "b3RoZXI=", "YQ=="] {
-        bc["payload"]["sig"]["sig"] = json!(ok);
-        manifest::conforms(RecordKind::BalanceChange, &bc).unwrap();
+        u["payload"]["receipt"]["sig"] = json!(ok);
+        manifest::conforms(RecordKind::Usage, &u).unwrap();
     }
-    let schema = manifest::schema_json();
-    assert!(schema.contains("^(0|-?[1-9][0-9]*)$"));
 }
 
 fn committed_schema_path() -> &'static str {

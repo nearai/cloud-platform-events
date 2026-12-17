@@ -23,8 +23,6 @@ Shared Rust types for usage reports and versioned message envelopes.
 - `admit`: the wire types of `POST /v1/admission/admit` (request, 200 body with `route`
   candidates, denial body, `ErrorCode` with its HTTP status), shared by the caller and the
   server. These bodies ignore unknown fields.
-- `balance_change`: the signed change record and `canonical_bytes`, the canonical bytes
-  that are signed (money fields are decimal strings).
 - `manifest`: the field allow-list (every field has a class; there is no free-text class) and
   the JSON Schema generated from it, committed as `schema/events-v3.schema.json`. A test
   regenerates it and fails on any difference; `UPDATE_SCHEMA=1 cargo test` rewrites it.
@@ -56,7 +54,7 @@ producers emit v3 records. Golden vectors and wire fixtures are in
 
 - 2026-12-09, 3.3.1: additive to 3.3.0; `admit::Dispatch` gained `fallback_enabled` (default false). A reader of 3.3.0 ignores it; JSON without it reads as false.
 
-- 2026-12-16, 3.4.1: usage records are the 3.3 wire shape again (no top-level `occurred_at` or `org_id`); `bi_request` and `BookedUsageRow` are removed; the `receipt` module is kept. A 3.3 reader accepts 3.4.1 records. 3.4.0: do not use for usage producers.
+- 2026-12-16, 3.4.1: usage records are the 3.3 wire shape again (no top-level `occurred_at` or `org_id`); `bi_request`, `BookedUsageRow` and `balance_change` are removed; the `receipt` module is kept. A 3.3 reader accepts 3.4.1 records. 3.4.0: do not use for usage producers.
 
 The current crate version is 3.4.1.
 
