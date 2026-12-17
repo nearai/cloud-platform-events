@@ -281,15 +281,29 @@ impl UsagePayload {
     }
 }
 
+/// Reads a field that may be absent but never `null`: the value is read as `T`, so `null` is
+/// an error, and an absent field takes the `default`.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 /// A usage event. `occurred_at` and `org_id` repeat the header values at the top level so a
 /// lake table can partition and sort on flat columns. A reader accepts a record without them
 /// (written before 3.4.0) and refuses one whose top-level values differ from the header's.
 /// [`UsageRecord::new`] always sets both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub occurred_at: Option<Ts>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub org_id: Option<Id>,
     pub header: Header,
     pub payload: UsagePayload,
@@ -418,6 +432,9 @@ pub struct CreditShare {
 pub enum RowError {
     /// A share is negative.
     NegativeShare,
+    /// A field is outside the bounds the manifest (and so the lake schema) gives it: a range,
+    /// an array length, or a charset.
+    OutOfBounds,
     /// Two shares name the same source.
     DuplicateSource,
     /// The shares do not sum to `charged_nano`.
@@ -462,13 +479,16 @@ pub struct BookedUsageRow {
 }
 
 impl BookedUsageRow {
-    /// The cross-field rules: every share is at least 0, no source repeats, the shares sum to
-    /// `charged_nano`, and `charged_nano` is at most `gross_nano`. Call it before writing a row
-    /// and after reading one.
+    /// Every bound of `schema/lake-rows.schema.json` (checked against the manifest that
+    /// generates it), then the cross-field rules: every share is at least 0, no source repeats,
+    /// the shares sum to `charged_nano`, and `charged_nano` is at most `gross_nano`. A row that
+    /// passes also matches the schema. Call it before writing a row and after reading one.
     pub fn validate(&self) -> Result<(), RowError> {
         if self.credit_split.iter().any(|c| c.nano < 0) {
             return Err(RowError::NegativeShare);
         }
+        let value = serde_json::to_value(self).map_err(|_| RowError::OutOfBounds)?;
+        crate::manifest::conforms_lake_row(&value).map_err(|_| RowError::OutOfBounds)?;
         let mut seen = std::collections::HashSet::new();
         if !self.credit_split.iter().all(|c| seen.insert(c.source)) {
             return Err(RowError::DuplicateSource);

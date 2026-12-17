@@ -20,7 +20,7 @@ Rollout rule: every consumer of usage and telemetry records must run 3.4 before 
   array layout) without changing the signed bytes. The client still verifies the signature.
 - New lake row `BookedUsageRow` (not a wire event, no `EventType`). `charged_nano` and
   `credit_split` are final at posting; each `source` is the ledger's numeric credit-source
-  code. `validate()` checks that shares are non-negative, name distinct sources and sum to
+  code. `validate()` checks every bound of the lake schema, that shares are non-negative, name distinct sources and sum to
   `charged_nano`, and that `charged_nano` is at most `gross_nano`. Its schema is in
   `schema/lake-rows.schema.json`, kept apart from `schema/events-v3.schema.json`.
 - `EventType::BiRequest`, `RecordKind::BiRequest` and `Record::BiRequest` added; all three

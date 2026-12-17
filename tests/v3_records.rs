@@ -4,6 +4,7 @@
 use cloud_platform_events::balance_change::*;
 use cloud_platform_events::ids::*;
 use cloud_platform_events::manifest::{self, Class, RecordKind};
+use cloud_platform_events::money::MAX_JSON_INT;
 use cloud_platform_events::registry::*;
 use cloud_platform_events::v3::*;
 use cloud_platform_events::SignatureKind;
@@ -1006,4 +1007,62 @@ fn booked_usage_row_validate_enforces_the_split() {
     assert_eq!(free.validate(), Err(RowError::SplitMismatch));
     free.charged_nano = 0;
     free.validate().unwrap();
+}
+
+#[test]
+fn booked_usage_row_validate_enforces_every_schema_bound() {
+    let bad = |f: &dyn Fn(&mut BookedUsageRow)| {
+        let mut r = booked_row();
+        f(&mut r);
+        r.validate()
+    };
+    let out = Err(RowError::OutOfBounds);
+    assert_eq!(bad(&|r| r.attempt = MAX_ATTEMPT + 1), out);
+    assert_eq!(bad(&|r| r.credit_split[0].source = -1), out);
+    assert_eq!(bad(&|r| r.meters = vec![r.meters[0]; MAX_METERS + 1]), out);
+    assert_eq!(
+        bad(&|r| {
+            r.credit_split = (0..=MAX_CREDIT_SHARES as i16)
+                .map(|source| CreditShare { source, nano: 0 })
+                .collect();
+            r.charged_nano = 0;
+        }),
+        out
+    );
+    let over = MAX_JSON_INT + 1;
+    assert_eq!(bad(&|r| r.gross_nano = over), out);
+    assert_eq!(bad(&|r| r.org_seq = over), out);
+    assert_eq!(bad(&|r| r.catalog_version = over), out);
+    assert_eq!(bad(&|r| r.meters[0].qty = over as u64), out);
+    assert_eq!(bad(&|r| r.model_id = "two words".into()), out);
+    assert_eq!(bad(&|r| r.model_id = "a".repeat(129)), out);
+    assert_eq!(bad(&|r| r.provider_id = Some(String::new())), out);
+    // The largest legal values pass, and a passing row matches the schema.
+    let mut max = booked_row();
+    max.attempt = MAX_ATTEMPT;
+    max.gross_nano = MAX_JSON_INT;
+    max.charged_nano = MAX_JSON_INT;
+    max.credit_split = vec![CreditShare {
+        source: i16::MAX,
+        nano: MAX_JSON_INT,
+    }];
+    max.org_seq = MAX_JSON_INT;
+    max.validate().unwrap();
+    manifest::conforms_lake_row(&value(&booked_row())).unwrap();
+}
+
+#[test]
+fn usage_keys_refuse_null_in_direct_deserialization() {
+    let full = serde_json::to_string(&usage()).unwrap();
+    let old = std::fs::read_to_string("tests/fixtures/usage_v3_without_keys.json").unwrap();
+    let present: UsageRecord = serde_json::from_str(&full).unwrap();
+    assert_eq!(present.org_id, Some(u(ORG).into()));
+    assert_eq!(present.occurred_at, Some(ts("2026-12-05T10:11:12.123456Z")));
+    let absent: UsageRecord = serde_json::from_str(&old).unwrap();
+    assert_eq!((absent.occurred_at, absent.org_id), (None, None));
+    for key in ["org_id", "occurred_at"] {
+        let mut v: Value = serde_json::from_str(&full).unwrap();
+        v[key] = Value::Null;
+        assert!(serde_json::from_value::<UsageRecord>(v).is_err(), "{key}");
+    }
 }

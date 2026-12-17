@@ -699,6 +699,15 @@ pub fn lake_schema() -> Value {
     })
 }
 
+/// Checks a serialized booked usage row against the manifest, field by field: types, ranges,
+/// charsets, array sizes and unknown fields. `Err` names the first offending path.
+pub fn conforms_lake_row(row: &Value) -> Result<(), String> {
+    match row {
+        Value::Object(map) => check_object(BOOKED_USAGE_ROW, map, "row"),
+        _ => Err("row: not an object".into()),
+    }
+}
+
 /// [`lake_schema`] as the pretty-printed text committed under `schema/`, with a trailing newline.
 pub fn lake_schema_json() -> String {
     let mut text = serde_json::to_string_pretty(&lake_schema()).expect("a schema value serializes");
