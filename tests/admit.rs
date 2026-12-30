@@ -68,6 +68,37 @@ fn the_200_body_round_trips_and_ignores_unknown_fields() {
 }
 
 #[test]
+fn a_null_creator_does_not_change_the_workspace_or_key() {
+    let mut value = body();
+    value["identity"]["created_by_user_id"] = Value::Null;
+
+    let allowed: AdmitAllowedV2 = serde_json::from_value(value.clone()).unwrap();
+    let encoded = serde_json::to_value(&allowed).unwrap();
+
+    assert_eq!(allowed.api_key_id, id(KEY));
+    assert_eq!(allowed.identity.workspace_id, id(WS));
+    assert_eq!(allowed.identity.created_by_user_id, None);
+    assert_eq!(encoded["identity"], value["identity"]);
+    assert!(serde_json::from_value::<AdmitAllowed>(value).is_err());
+}
+
+#[test]
+fn the_creator_must_be_present_and_well_formed() {
+    let mut value = body();
+    let identity = value["identity"].as_object_mut().unwrap();
+    let user = identity.remove("created_by_user_id").unwrap();
+
+    assert!(serde_json::from_value::<AdmitAllowedV2>(value.clone()).is_err());
+
+    value["identity"]["created_by_user_id"] = Value::Bool(false);
+    assert!(serde_json::from_value::<AdmitAllowedV2>(value.clone()).is_err());
+
+    value["identity"]["created_by_user_id"] = user;
+    value["identity"]["workspace_id"] = Value::Null;
+    assert!(serde_json::from_value::<AdmitAllowedV2>(value).is_err());
+}
+
+#[test]
 fn a_route_must_name_prices_and_may_not_mix_attested_after_an_attested_first() {
     let mut ok: AdmitAllowed = serde_json::from_value(body()).unwrap();
     assert!(!ok.route_is_consistent(), "attested first, plain second");
@@ -329,6 +360,25 @@ mod fixtures {
         assert_eq!(by_name("allow_dup").status, Status::Dup);
         assert_eq!(by_name("allow_degraded").decision, Decision::DegradedAllow);
         assert_eq!(cloud_platform_events::admit::fixtures::ALLOWED.len(), 3);
+    }
+
+    #[test]
+    fn both_readers_preserve_existing_success_responses() {
+        for &(name, text) in cloud_platform_events::admit::fixtures::ALLOWED {
+            let old: AdmitAllowed = canonical(text);
+            let new: AdmitAllowedV2 = canonical(text);
+
+            assert_eq!(
+                new.identity.created_by_user_id,
+                Some(old.identity.created_by_user_id),
+                "{name}"
+            );
+            assert_eq!(
+                new.route_is_consistent(),
+                old.route_is_consistent(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

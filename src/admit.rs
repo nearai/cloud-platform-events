@@ -139,6 +139,15 @@ pub struct Identity {
     pub created_by_user_id: Id,
 }
 
+/// User-issued keys retain their original identity. An explicit null means
+/// the key has no creating user. Omitting the field is a malformed response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdentityV2 {
+    pub workspace_id: Id,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub created_by_user_id: Option<Id>,
+}
+
 /// What dispatch needs besides the route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dispatch {
@@ -222,14 +231,14 @@ pub fn candidate_attempt(first: u16, k: usize) -> Option<u16> {
 /// the body is read, and counted in [`AdmitAllowed::route_unknown_provider`]; any other
 /// malformed candidate fails the whole body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "AdmitAllowedWire")]
-pub struct AdmitAllowed {
+#[serde(try_from = "AdmitAllowedWire<I>")]
+pub struct AdmitAllowed<I = Identity> {
     pub decision: Decision,
     pub status: Status,
     pub tier: Tier,
     pub org_id: Id,
     pub api_key_id: Id,
-    pub identity: Identity,
+    pub identity: I,
     #[serde(default)]
     pub dispatch: Dispatch,
     pub admission: AdmissionGrant,
@@ -246,15 +255,18 @@ pub struct AdmitAllowed {
     pub route_unknown_provider: u32,
 }
 
+/// A successful response for keys with or without a creating user.
+pub type AdmitAllowedV2 = AdmitAllowed<IdentityV2>;
+
 /// The body as read: the route is still untyped, so one unknown candidate cannot fail it.
 #[derive(Deserialize)]
-struct AdmitAllowedWire {
+struct AdmitAllowedWire<I> {
     decision: Decision,
     status: Status,
     tier: Tier,
     org_id: Id,
     api_key_id: Id,
-    identity: Identity,
+    identity: I,
     #[serde(default)]
     dispatch: Dispatch,
     admission: AdmissionGrant,
@@ -265,10 +277,10 @@ struct AdmitAllowedWire {
     request_id: Id,
 }
 
-impl TryFrom<AdmitAllowedWire> for AdmitAllowed {
+impl<I> TryFrom<AdmitAllowedWire<I>> for AdmitAllowed<I> {
     type Error = String;
 
-    fn try_from(w: AdmitAllowedWire) -> Result<Self, String> {
+    fn try_from(w: AdmitAllowedWire<I>) -> Result<Self, String> {
         let mut route = Vec::with_capacity(w.route.len());
         let mut unknown = 0u32;
         for value in w.route {
@@ -302,7 +314,7 @@ impl TryFrom<AdmitAllowedWire> for AdmitAllowed {
     }
 }
 
-impl AdmitAllowed {
+impl<I> AdmitAllowed<I> {
     /// Whether the route is usable: at least one candidate, every `price_idx` inside
     /// `admission.prices`, and no mix of attested and non-attested candidates when the first
     /// is attested.
