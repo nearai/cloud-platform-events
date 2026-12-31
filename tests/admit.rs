@@ -4,6 +4,7 @@ use cloud_platform_events::admit::*;
 use cloud_platform_events::ids::MAX_ATTEMPT;
 use cloud_platform_events::registry::Product;
 use cloud_platform_events::v3::Id;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -65,6 +66,18 @@ fn the_200_body_round_trips_and_ignores_unknown_fields() {
     assert!(!serde_json::to_string(&ok)
         .unwrap()
         .contains("price_version"));
+}
+
+#[test]
+fn the_original_reader_needs_no_identity_type_annotation() {
+    let mut value = body();
+    value["route"][1]["attested"] = Value::Bool(true);
+    let json = value.to_string();
+    let mut reader = serde_json::Deserializer::from_str(&json);
+
+    let allowed = AdmitAllowed::deserialize(&mut reader).unwrap();
+
+    assert!(allowed.route_is_consistent());
 }
 
 #[test]

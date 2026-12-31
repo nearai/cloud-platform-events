@@ -225,14 +225,20 @@ pub fn candidate_attempt(first: u16, k: usize) -> Option<u16> {
     u16::try_from(a).ok().filter(|a| *a <= MAX_ATTEMPT)
 }
 
-/// The 200 body: the request may proceed.
+/// A successful response that requires the key creator's user ID.
+pub type AdmitAllowed = AdmitAllowedFor<Identity>;
+
+/// A successful response that allows a null creator user ID.
+pub type AdmitAllowedV2 = AdmitAllowedFor<IdentityV2>;
+
+/// The 200 body shared by [`AdmitAllowed`] and [`AdmitAllowedV2`].
 ///
 /// A route candidate whose `provider_type` this crate does not know is left out of `route` when
-/// the body is read, and counted in [`AdmitAllowed::route_unknown_provider`]; any other
+/// the body is read, and counted in [`Self::route_unknown_provider`]; any other
 /// malformed candidate fails the whole body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "AdmitAllowedWire<I>")]
-pub struct AdmitAllowed<I = Identity> {
+#[serde(rename = "AdmitAllowed", try_from = "AdmitAllowedWire<I>")]
+pub struct AdmitAllowedFor<I> {
     pub decision: Decision,
     pub status: Status,
     pub tier: Tier,
@@ -255,9 +261,6 @@ pub struct AdmitAllowed<I = Identity> {
     pub route_unknown_provider: u32,
 }
 
-/// A successful response for keys with or without a creating user.
-pub type AdmitAllowedV2 = AdmitAllowed<IdentityV2>;
-
 /// The body as read: the route is still untyped, so one unknown candidate cannot fail it.
 #[derive(Deserialize)]
 struct AdmitAllowedWire<I> {
@@ -277,7 +280,7 @@ struct AdmitAllowedWire<I> {
     request_id: Id,
 }
 
-impl<I> TryFrom<AdmitAllowedWire<I>> for AdmitAllowed<I> {
+impl<I> TryFrom<AdmitAllowedWire<I>> for AdmitAllowedFor<I> {
     type Error = String;
 
     fn try_from(w: AdmitAllowedWire<I>) -> Result<Self, String> {
@@ -314,7 +317,7 @@ impl<I> TryFrom<AdmitAllowedWire<I>> for AdmitAllowed<I> {
     }
 }
 
-impl<I> AdmitAllowed<I> {
+impl<I> AdmitAllowedFor<I> {
     /// Whether the route is usable: at least one candidate, every `price_idx` inside
     /// `admission.prices`, and no mix of attested and non-attested candidates when the first
     /// is attested.
